@@ -53,7 +53,7 @@ Bu iki veri akışının ortak analiziyle küresel iklim sistemindeki ilişkiler
 | Aşırı yağış | Atmosferik nehirler ve ekstrem yağış sistemleri |
 | Denizcilik riskleri | Fırtınalar, ekstrem dalgalar ve deniz yüzeyi anomalileri |
 
-## 🚢 Denizcilik ve Balıkçılıkta Yeni Güvenlik Anlayışı
+##  Denizcilik ve Balıkçılıkta Yeni Güvenlik Anlayışı
 
 PolarPulse AI, okyanus koşullarını analiz ederek denizcilik ve balıkçılık operasyonlarında proaktif risk yönetimini desteklemeyi hedefler.
 
