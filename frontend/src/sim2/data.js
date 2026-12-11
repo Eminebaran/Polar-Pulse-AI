@@ -17,30 +17,35 @@ export const PLACES = [
   { name: 'Port Lockroy', lat: -64.825, lon: -63.49 },
   { name: 'Lemaire Kanalı', lat: -65.07, lon: -63.98 },
   { name: 'Petermann Adası', lat: -65.17, lon: -64.15 },
+  { name: 'Trinity Adası', lat: -63.78, lon: -60.75 },
+  { name: 'Melchior Adaları', lat: -64.32, lon: -62.97 },
+  { name: 'Vernadsky İstasyonu', lat: -65.245, lon: -64.257 },
+  { name: 'Biscoe Adaları', lat: -65.85, lon: -66.1 },
   { name: 'Adelaide Adası', lat: -67.25, lon: -68.7 },
+  { name: 'Rothera İstasyonu', lat: -67.57, lon: -68.13 },
   { name: 'Horseshoe Adası (Türk Bilim Üssü)', lat: -67.82, lon: -67.28 },
 ]
 
-/** Düşük maliyetli kıyı modülleri: güneş paneli + GPS + AIS alıcısı + LoRa + rüzgâr/sıcaklık/basınç */
-export const MODULES = [
-  { id: 'm-kg', name: 'Kral George modülü', lat: -62.17, lon: -58.48 },
-  { id: 'm-hm', name: 'Half Moon modülü', lat: -62.595, lon: -59.905 },
-  { id: 'm-dc', name: 'Deception modülü', lat: -63.0, lon: -60.56 },
-  { id: 'm-ge', name: 'Gerlache modülü', lat: -64.15, lon: -61.6 },
-  { id: 'm-cv', name: 'Cuverville modülü', lat: -64.68, lon: -62.63 },
-  { id: 'm-pl', name: 'Port Lockroy modülü', lat: -64.825, lon: -63.49 },
-  { id: 'm-pt', name: 'Petermann modülü', lat: -65.175, lon: -64.14 },
-  { id: 'm-hs', name: 'Horseshoe modülü', lat: -67.83, lon: -67.25 },
-]
-export const MODULE_RANGE_KM = 25
-export const MODULE_SPEC = [
-  ['Enerji', 'Güneş paneli + soğuğa dayanıklı LiFePO4 batarya'],
-  ['Konum', 'GPS (sabit nokta referansı)'],
-  ['Gemi takibi', 'AIS alıcısı: menzildeki geminin konumu ve hızı'],
-  ['İletişim', 'LoRa (gemi ve modüller arası) + Iridium SBD (buluta)'],
-  ['Sensörler', 'Rüzgâr, sıcaklık, basınç'],
-  ['Kurulum', 'Kayaya vidasız ağırlık tabanlı, iz bırakmayan'],
-]
+/**
+ * Kıyı direkleri: rotalar boyunca kıyıya yakın yerlerde en az MAST_SPACING_KM arayla otomatik yerleşir.
+ * Alt kısmı su altında (akıntı, dalga, gelgit, su sıcaklığı), üst kısmı iletişim + meteoroloji.
+ */
+export const MAST_SPACING_KM = 50
+export const MODULE_RANGE_KM = 30 // telsiz ufku: 10 m direk + 25 m gemi anteni ≈ 33 km
+export const MAST_SPEC = {
+  'Su üstü (direğin tepesi)': [
+    ['Meteoroloji', 'Rüzgâr hızı ve yönü, basınç, hava sıcaklığı, nem, görüş mesafesi'],
+    ['Gemi takibi', 'AIS alıcısı: menzildeki geminin konumu, hızı ve rotası'],
+    ['İletişim', 'VHF/LoRa ile gemiler ve komşu direklerle; Iridium uydu ile buluta'],
+    ['Enerji', 'Güneş paneli + soğuğa dayanıklı LiFePO4 batarya; kutup gecesinde düşük güç modu'],
+  ],
+  'Su altı (direğin alt kısmı)': [
+    ['Akıntı', 'Akıntı hızı ve yönü (akustik/elektromanyetik akıntı ölçer)'],
+    ['Dalga ve gelgit', 'Basınç sensörü: dalga yüksekliği ve su seviyesi'],
+    ['Su sıcaklığı', 'Sıcaklık sensörü'],
+    ['Koruma', 'Buz ve aysberg sürtünmesine karşı korunaklı koyda, kaya yüzeyine sabit'],
+  ],
+}
 
 // Gemiler: durak listesi (lat, lon, bekleme saati, yaklaşma mesafesi km).
 // Gerçek deniz rotası scripts/build_routes.mjs ile kıyıdan en az 1 km uzakta kalacak şekilde hesaplanır.
@@ -77,30 +82,21 @@ export const EVENTS = [
   { t: 1.9, cat: 'animal', icon: '🐋', title: 'Kambur balina grubu', by: 'aurora', lat: -62.38, lon: -59.62, ttl: 6,
     detail: '6 kambur balina, beslenme davranışı gösteriyor; yavaşça kuzeydoğuya ilerliyor.',
     advice: 'Bölgede hızı 8 knot\'a düşürün, balinalara 100 m\'den fazla yaklaşmayın.', effect: { radiusKm: 6, slowKn: 8 } },
-  { t: 3.0, cat: 'animal', icon: '🐧', title: 'Çenesi kayışlı penguen kolonisi', land: true, by: 'm-hm', lat: -62.598, lon: -59.92, ttl: 999,
-    detail: 'Half Moon Adası\'nda çenesi kayışlı penguen kolonisi; modülün kamerası çıkarma alanında yoğunluk görüyor.',
+  { t: 3.0, cat: 'animal', icon: '🐧', title: 'Çenesi kayışlı penguen kolonisi', land: true, by: 'aurora', lat: -62.598, lon: -59.92, ttl: 999,
+    detail: 'Half Moon Adası\'nda çenesi kayışlı penguen kolonisi; çıkarma alanı kalabalık.',
     advice: 'Çıkarma alanı yoğun; zodiac sırasını ayarlayın.', effect: null },
   { t: 5.0, cat: 'danger', icon: '🧊', title: 'Tabular aysberg ve buz parçaları', by: 'petrel', lat: -64.27, lon: -62.02, ttl: 24,
     detail: 'Yaklaşık 60 m yüksekliğinde tabular aysberg; çevresinde radarda zor görülen küçük buz parçaları var. Saatte ~0,5 km güneybatıya sürükleniyor.',
     advice: 'Hızı 6 knot\'a düşürün, aysbergden en az 2 km uzak durun.', effect: { radiusKm: 6, slowKn: 6 } },
-  { t: 7.5, cat: 'weather', icon: '💨', title: 'Rüzgâr hızlanıyor', by: 'm-dc', lat: -63.0, lon: -60.6, ttl: 8,
-    detail: 'Deception modülü: rüzgâr 15 knot\'tan 32 knot\'a çıktı, basınç son 3 saatte 6 hPa düştü.',
-    advice: 'Neptune\'s Bellows dar geçişini rüzgâr düşene kadar (≈4 saat) ertelemeyi düşünün.', effect: { radiusKm: 18, slowKn: 7 } },
   { t: 9.0, cat: 'animal', icon: '🐬', title: 'Orka grubu', by: 'albatros', lat: -63.55, lon: -61.1, ttl: 5,
     detail: 'Yaklaşık 8 orka; buz kenarında fok avlıyor.',
     advice: 'Hızı düşürün, motoru rölantide tutarak izleyin.', effect: { radiusKm: 5, slowKn: 6 } },
-  { t: 11.0, cat: 'weather', icon: '🌫️', title: 'Yoğun sis, görüş 300 m', by: 'aurora', lat: -64.4, lon: -62.2, ttl: 4,
-    detail: 'Gerlache Boğazı\'nın güneyinde sis bankası; görüş yaklaşık 300 m.',
-    advice: 'Hızı 6 knot\'a düşürün, radar gözcüsü ve ses işareti kullanın.', effect: { radiusKm: 10, slowKn: 6 } },
-  { t: 13.0, cat: 'animal', icon: '🦭', title: 'Leopar foku sahilde', land: true, by: 'm-cv', lat: -64.685, lon: -62.6, ttl: 6,
+  { t: 13.0, cat: 'animal', icon: '🦭', title: 'Leopar foku sahilde', land: true, by: 'albatros', lat: -64.685, lon: -62.6, ttl: 6,
     detail: 'Cuverville çıkarma alanının yakınında leopar foku; papua (gentoo) penguenlerini avlıyor.',
     advice: 'Zodiac\'lar fokla mesafeyi korusun; yolcuları kıyıda bilgilendirin.', effect: null },
   { t: 15.5, cat: 'animal', icon: '🦭', title: 'Buz üzerinde Weddell fokları', by: 'horseshoe', lat: -65.7, lon: -65.3, ttl: 8,
     detail: 'Buz parçaları üzerinde dinlenen yaklaşık 15 Weddell foku.',
     advice: 'Fotoğraf için yavaşlayın; buz parçalarına çarpmayın.', effect: null },
-  { t: 18.0, cat: 'weather', icon: '🌀', title: 'Yaklaşan fırtına', by: 'm-pl', lat: -64.6, lon: -63.2, ttl: 24,
-    detail: 'Port Lockroy modülünde basınç düşüşü + hava tahmini: yarın öğleden sonra 40 knot rüzgâr ve 5 m dalga bekleniyor (Drake Geçidi).',
-    advice: 'Kuzeye dönüş planlayan gemiler Drake geçişini 24 saat ertelesin.', effect: null },
 ]
 
 export const SIM_HOURS = 32

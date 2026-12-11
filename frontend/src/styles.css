@@ -375,3 +375,17 @@ table.cmp .bar { display: inline-block; height: 8px; background: var(--signal); 
 .map3d { position: relative; min-height: 460px; overflow: hidden; background: #C9DCE5; }
 .map3d canvas { display: block; }
 .m3-hint { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; margin: 0; font-size: 12px; color: var(--ink-2); background: rgba(247,249,250,.85); padding: 3px 10px; pointer-events: none; }
+.m2-link { stroke: #2F7A57; stroke-width: 1.2; stroke-dasharray: 1 4; stroke-linecap: round; opacity: .7; }
+.m2-mast { fill: #2F7A57; }
+.m2-mast-arm { stroke: #2F7A57; stroke-width: 2; }
+.m2-water { fill: none; stroke: #1F6F95; stroke-width: 1.5; }
+.m2-pod { fill: #E8A33D; stroke: #14243A; stroke-width: .8; }
+.m2-met path { fill: none; stroke: #2F6FB3; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.m2-met text { font: 600 12px/1 var(--display); fill: #2F6FB3; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.m2-met.strong path { stroke: #C2410C; } .m2-met.strong text { fill: #C2410C; }
+.rd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.rd-grid div { background: #fff; padding: 8px 10px; }
+.rd-grid b { display: block; font: 700 19px/1.1 var(--display); }
+.rd-grid span { display: block; font-size: 12px; color: var(--ink-3); }
+.spark { display: block; margin-top: 4px; max-width: 100%; }
+.dt-spec b { display: block; margin-top: 10px; font: 600 14px/1.2 var(--display); }

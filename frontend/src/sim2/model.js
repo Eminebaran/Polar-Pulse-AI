@@ -1,16 +1,11 @@
 // Canlı harita simülasyonu: deterministik zaman çizelgesi (1 dakikalık adımlar)
 import coast from './coast.json' with { type: 'json' }
 import routes from './routes.json' with { type: 'json' }
-import { EVENTS, MODULES, MODULE_RANGE_KM, SAFE_KM, SHIPS, SIM_HOURS } from './data.js'
+import { EVENTS, MAST_SPACING_KM, MODULE_RANGE_KM, PLACES, SAFE_KM, SHIPS, SIM_HOURS } from './data.js'
+import { meteo, ocean, THRESH } from './met.js'
+import { LAT0, LON0, toLL, toXY } from './proj.js'
 
-// ---- Yerel projeksiyon (km). Bölge küçük olduğu için sinüzoidal yaklaşım yeterli.
-export const LAT0 = -64.3, LON0 = -62.5
-const RAD = Math.PI / 180
-export const toXY = (lat, lon) => [(lon - LON0) * 111.32 * Math.cos(lat * RAD), (lat - LAT0) * 110.57]
-export const toLL = (x, y) => {
-  const lat = y / 110.57 + LAT0
-  return [lat, x / (111.32 * Math.cos(lat * RAD)) + LON0]
-}
+export { LAT0, LON0, toXY, toLL }
 
 export const RINGS = coast.rings.map((r) => r.map(([lon, lat]) => toXY(lat, lon)))
 
@@ -85,10 +80,47 @@ export function placeEvent(ev) {
 export const KN = 1.852
 export const DTH = 1 / 60 // saat
 
-// Modüller karada, kıyı çizgisinin hemen üzerinde durur
-const modules = MODULES.map((m) => ({ ...m, xy: nearestShore(toXY(m.lat, m.lon)).at }))
+// Kıyı direkleri: rotalar boyunca, kıyının rotaya 15 km'den yakın olduğu yerlerde,
+// birbirinden en az MAST_SPACING_KM uzakta, kıyı çizgisi üzerine otomatik yerleşir.
+function placeMasts() {
+  const samples = []
+  for (const id of Object.keys(routes)) {
+    const r = routes[id].map(([lat, lon]) => toXY(lat, lon))
+    for (let i = 1; i < r.length; i++) {
+      const a = r[i - 1], b = r[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)
+      for (let k = 0; k <= n; k++) samples.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n])
+    }
+  }
+  const out = []
+  for (const p of samples) {
+    const ns = nearestShore(p, 20)
+    if (!(ns.km <= 15)) continue
+    if (out.some((m) => Math.hypot(m.xy[0] - ns.at[0], m.xy[1] - ns.at[1]) < MAST_SPACING_KM)) continue
+    out.push({ xy: ns.at })
+  }
+  const used = new Map()
+  return out.map((m, i) => {
+    let best = null
+    for (const pl of PLACES) {
+      const q = toXY(pl.lat, pl.lon), d = Math.hypot(q[0] - m.xy[0], q[1] - m.xy[1])
+      if (d < 35 && (!best || d < best.d)) best = { d, name: pl.name }
+    }
+    let name = best ? best.name.replace(/ \(.*\)$/, '') + ' direği' : `Kıyı direği ${i + 1}`
+    const n = (used.get(name) || 0) + 1
+    used.set(name, n)
+    if (n > 1) name += ` ${n}`
+    const [lat, lon] = toLL(m.xy[0], m.xy[1])
+    return { id: `d${i + 1}`, name, xy: m.xy, lat, lon }
+  })
+}
+const modules = placeMasts()
 export const MODS = modules
-const moduleNear = (p) => modules.find((m) => dist(m.xy, p) <= MODULE_RANGE_KM) || null
+const mastsInRange = (p) => modules.filter((m) => dist(m.xy, p) <= MODULE_RANGE_KM)
+const moduleNear = (p) => {
+  let best = null
+  for (const m of modules) { const d = dist(m.xy, p); if (d <= MODULE_RANGE_KM && (!best || d < best.d)) best = { d, m } }
+  return best ? best.m : null
+}
 
 function prepShip(s) {
   const pts = (routes[s.id] || []).map(([lat, lon, dwell]) => ({ xy: toXY(lat, lon), dwell: dwell || 0 }))
@@ -133,9 +165,9 @@ export function simulate() {
       if (i === byShip) return
       const p = shipPos[i]
       let via, delay
-      if (ev.ship === s.id) { via = 'Kıyı modülünden doğrudan uyarı (LoRa)'; delay = 0.5 / 60 }
+      if (ev.ship === s.id) { via = 'Kıyı direğinden doğrudan uyarı (VHF/LoRa)'; delay = 0.5 / 60 }
       else if (dist(p, byXY) <= 40) { via = 'Gemiden gemiye (AIS/VHF, 40 km)'; delay = 1 / 60 }
-      else if (byConnected && moduleNear(p)) { via = `Kıyı modülü ağı (${moduleNear(p).name})`; delay = 3 / 60 }
+      else if (byConnected && moduleNear(p)) { via = `Kıyı direği ağı (${moduleNear(p).name})`; delay = 3 / 60 }
       else { via = 'Uydu (Iridium)'; delay = 10 / 60 }
       deliveries.push({ ship: s.id, name: s.name, via, at: t + delay })
     })
@@ -144,12 +176,51 @@ export function simulate() {
     return pin
   }
 
+  // Direk ölçüm serileri (10 dakikada bir)
+  const series = Object.fromEntries(modules.map((m) => [m.id, []]))
+  const lastAlert = []
+  const recentAlert = (kind, xy, t, km, hours) => lastAlert.some((a) => a.kind === kind && t - a.t < hours && dist(a.xy, xy) < km)
+  const noise = (i, k, j) => { const x = Math.sin(i * 127.1 + k * 311.7 + j * 74.7) * 43758.5453; return x - Math.floor(x) - 0.5 }
+
   for (let k = 0; k <= steps; k++) {
     const t = k * DTH
     const cur = ships.map((sh, i) => posAt(sh, st[i].s))
     const shipPos = cur.map((c) => c.xy)
 
     while (pending.length && pending[0].t <= t + 1e-9) makePin(pending.shift(), t, shipPos)
+
+    if (k % 10 === 0) {
+      modules.forEach((m, mi) => {
+        const me = meteo(m.xy, t)
+        const oc = ocean(m.xy, t, me.wind)
+        const r = { t, wind: me.wind + noise(mi, k, 1) * 1.5, windDir: me.windDir, pressure: me.pressure + noise(mi, k, 2) * 0.3,
+          airTemp: me.airTemp + noise(mi, k, 3) * 0.3, visibility: me.visibility, current: Math.max(0, oc.current + noise(mi, k, 4) * 0.1),
+          currentDir: oc.currentDir, waveH: Math.max(0.1, oc.waveH + noise(mi, k, 5) * 0.1), seaLevel: oc.seaLevel, waterTemp: oc.waterTemp }
+        const ser = series[m.id]
+        ser.push(r)
+        const r3 = ser.length > 18 ? ser[ser.length - 19] : null
+        const drop = r3 ? r3.pressure - r.pressure : 0
+        const ll = toLL(m.xy[0], m.xy[1])
+        const base = { by: m.id, lat: ll[0], lon: ll[1], exact: true, auto: true, sensor: true }
+        const fire = (kind, km, hours, ev) => {
+          if (recentAlert(kind, m.xy, t, km, hours)) return
+          lastAlert.push({ kind, xy: m.xy, t })
+          makePin({ ...base, ...ev }, t, shipPos)
+        }
+        if (r.wind >= THRESH.wind) fire('wind', 170, 10, { cat: 'weather', icon: '💨', title: 'Kuvvetli rüzgâr', ttl: 5,
+          detail: `${m.name} ölçtü: rüzgâr ${Math.round(r.wind)} knot (${Math.round(r.windDir)}° yönünden), dalga ${r.waveH.toFixed(1)} m, basınç ${r.pressure.toFixed(0)} hPa.`,
+          advice: 'Dar geçişlerden ve çıkarma (zodiac) operasyonlarından kaçının; hızı düşürün.', effect: { radiusKm: 25, slowKn: 8 }, reading: r })
+        if (drop >= THRESH.pDrop3h) fire('pressure', 2000, 24, { cat: 'weather', icon: '🌀', title: 'Basınç hızla düşüyor: fırtına yaklaşıyor', ttl: 12,
+          detail: `${m.name}: basınç son 3 saatte ${drop.toFixed(1)} hPa düştü (${r.pressure.toFixed(0)} hPa). Kuzeybatıdan bir cephe yaklaşıyor; rüzgârın önümüzdeki saatlerde 30 knot üzerine çıkması bekleniyor.`,
+          advice: 'Açık denize çıkacak ya da Drake Geçidi\'ne dönecek gemiler kalkışı ertelesin; korunaklı koylara yönelin.', effect: null, reading: r })
+        if (r.visibility < THRESH.visibility) fire('fog', 60, 4, { cat: 'weather', icon: '🌫️', title: `Sis: görüş ${Math.round(r.visibility * 1000)} m`, ttl: 4,
+          detail: `${m.name}: görüş mesafesi ${Math.round(r.visibility * 1000)} m'ye düştü, rüzgâr ${Math.round(r.wind)} knot.`,
+          advice: 'Hızı 6 knot\'a düşürün, radar gözcüsü ve ses işareti kullanın.', effect: { radiusKm: 18, slowKn: 6 }, reading: r })
+        if (r.current >= THRESH.current) fire('current', 40, 24, { cat: 'danger', icon: '🌊', title: 'Güçlü gelgit akıntısı', ttl: 3,
+          detail: `${m.name} su altı sensörü: akıntı ${r.current.toFixed(1)} knot (${Math.round(r.currentDir)}° yönüne), su seviyesi ${r.seaLevel >= 0 ? '+' : ''}${r.seaLevel.toFixed(2)} m.`,
+          advice: 'Dar geçişi akıntı zayıflayana kadar (≈1–2 saat) erteleyin ya da akıntıyla aynı yönde geçin.', effect: null, reading: r })
+      })
+    }
 
     const frame = []
     ships.forEach((sh, i) => {
@@ -181,7 +252,8 @@ export function simulate() {
       const shore = nearestShore(pos.xy)
       const mod = status !== 'waiting' ? moduleNear(pos.xy) : null
       frame.push({ x: pos.xy[0], y: pos.xy[1], hdg: pos.hdg, status, kn: status === 'sailing' || status === 'slow' ? kn : 0,
-        shoreKm: shore.km, shoreAt: shore.at, module: mod?.id ?? null })
+        shoreKm: shore.km, shoreAt: shore.at, module: mod?.id ?? null,
+        links: status !== 'waiting' && status !== 'arrived' ? mastsInRange(pos.xy).map((m) => m.id) : [] })
 
       // Modül ölçümü → kıyı mesafe haritası + karaya yakınlık uyarısı
       if (mod && status !== 'arrived') {
@@ -191,7 +263,7 @@ export function simulate() {
           lastProx.set(key, t)
           const ll = toLL(pos.xy[0], pos.xy[1])
           makePin({ cat: 'danger', icon: '⚓', title: `Karaya çok yakın: ${sh.name}`, by: mod.id, lat: ll[0], lon: ll[1], ttl: 1.5, auto: true, exact: true,
-            detail: `${mod.name}, ${sh.name} gemisinin karaya ${Math.round(shore.km * 1000)} m mesafede olduğunu ölçtü (güvenli mesafe: ${SAFE_KM.caution * 1000} m).`,
+            detail: `${mod.name}, AIS konumu ve kıyı haritasıyla ${sh.name} gemisinin karaya ${Math.round(shore.km * 1000)} m mesafede olduğunu ölçtü (güvenli mesafe: ${SAFE_KM.caution * 1000} m).`,
             advice: 'Gemiye otomatik uyarı gönderildi: rotayı açığa kaydırın, hızı düşürün.', effect: null, ship: sh.id }, t,
           ships.map((_, j) => (j === i ? pos.xy : shipPos[j])))
         }
@@ -200,5 +272,5 @@ export function simulate() {
     frames.push(frame)
   }
   pins.sort((a, b) => a.t - b.t || a.id - b.id)
-  return { ships, frames, pins, crumbs, modules, steps, hours: SIM_HOURS }
+  return { ships, frames, pins, crumbs, modules, series, steps, hours: SIM_HOURS }
 }

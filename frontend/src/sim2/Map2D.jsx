@@ -89,7 +89,16 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
           return <text key={p.name} x={x} y={y} className="m2-place" textAnchor="middle">{p.name}</text>
         })}
 
-        {/* Modüllerin karaya mesafe ölçümü */}
+        {layers.links && sim.ships.map((s, i) => {
+          const f = frame[i]
+          return (f.links || []).map((mid) => {
+            const m = sim.modules.find((x) => x.id === mid)
+            const a = S([f.x, f.y]), b = S(m.xy)
+            return <line key={s.id + mid} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="m2-link" />
+          })
+        })}
+
+        {/* Direklerin karaya mesafe ölçümü */}
         {sim.ships.map((s, i) => {
           const f = frame[i]
           if (!f.module || f.status === 'arrived') return null
@@ -104,18 +113,32 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
           )
         })}
 
+        {layers.meteo && sim.modules.map((m) => {
+          const r = sim.series[m.id][Math.min(sim.series[m.id].length - 1, Math.floor(hour * 6))]
+          const [x, y] = S(m.xy)
+          const strong = r.wind >= 28
+          return (
+            <g key={'w' + m.id} transform={`translate(${x + 14},${y - 22})`} className={`m2-met ${strong ? 'strong' : ''}`} pointerEvents="none">
+              <g transform={`rotate(${r.windDir + 180})`}><path d="M0,-9 L0,7 M-4,3 L0,8 L4,3" /></g>
+              <text x="9" y="4">{Math.round(r.wind)} kn</text>
+            </g>
+          )
+        })}
+
         {sim.modules.map((m) => {
           const [x, y] = S(m.xy)
-          const active = frame.some((f) => f.module === m.id)
+          const active = frame.some((f) => f.links?.includes(m.id))
           const on = sel?.kind === 'module' && sel.id === m.id
           return (
             <g key={m.id} transform={`translate(${x},${y})`} className={`m2-mod ${active ? 'active' : ''} ${on ? 'sel' : ''}`}
               onPointerDown={(e) => e.stopPropagation()} onClick={() => onSelect({ kind: 'module', id: m.id })}>
               <title>{m.name}</title>
-              {active && <circle r="13" className="m2-mod-pulse" />}
-              <path d="M0,-14 L5,0 L-5,0 Z" />
-              <circle cy="-15" r="3" />
-              <rect x="-6" y="0" width="12" height="3" />
+              {active && <circle cy="-8" r="13" className="m2-mod-pulse" />}
+              <rect x="-1.5" y="-18" width="3" height="24" className="m2-mast" />
+              <path d="M-6,-18 L6,-18" className="m2-mast-arm" />
+              <circle cy="-20" r="3" />
+              <path d="M-8,0 Q-4,-3 0,0 T8,0" className="m2-water" />
+              <rect x="-3" y="3" width="6" height="4" rx="1" className="m2-pod" />
             </g>
           )
         })}

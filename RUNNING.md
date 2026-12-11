@@ -49,15 +49,18 @@ frontend/src/           kutup stereografik harita (offline), zaman çubuğu, kar
 `frontend` çalışınca açılan ilk sekme. Antarktika Yarımadası turizm koridoru (Güney Shetland → Deception → Gerlache →
 Cuverville → Port Lockroy → Lemaire → Petermann) ve Horseshoe Adası'ndaki Türk Bilim Üssü'ne giden araştırma gemisi.
 
-- **Kıyı modülleri** (deniz feneri yerine düşük maliyetli: güneş paneli, GPS, AIS alıcısı, LoRa, rüzgâr/basınç):
-  menzildeki geminin karaya mesafesini ölçer, geçen gemilerden "kıyı mesafe haritası" oluşturur, çok yaklaşan gemiyi uyarır.
+- **Kıyı direkleri** (deniz feneri yerine düşük maliyetli, rotalar boyunca en az 50 km arayla otomatik yerleşir, menzil 30 km):
+  - Su üstü: meteoroloji (rüzgâr, basınç, sıcaklık, görüş) + AIS + VHF/LoRa + Iridium iletişim
+  - Su altı: akıntı, dalga, gelgit (su seviyesi), su sıcaklığı
+  - Menzildeki geminin karaya mesafesini ölçer, "kıyı mesafe haritası" oluşturur, çok yaklaşan gemiyi uyarır
+  - Eşik aşılınca kendisi uyarı üretir: rüzgâr ≥ 28 kn, basınç 3 saatte ≥ 4 hPa düşüş, görüş < 1 km, akıntı ≥ 2 kn
 - **İşaretler (Google Maps mantığı):** Hava (rüzgâr, sis, fırtına), Tehlike (aysberg, deniz buzu, karaya yakınlık),
   Hayvan (balina, orka, penguen kolonisi, fok). Her işaret diğer gemilere ulaşır; kime, nasıl, kaç dakikada ulaştığı görünür.
 - **Kontroller:** Oynat, "Sonraki olay", hız (çok yavaş → çok hızlı), "Her olayda dur" (sunum için).
-- **Tıkla:** işaret, gemi ya da modül → sağda detay kartı; "Teknik ayrıntı" ile daha fazlası.
+- **Tıkla:** işaret, gemi ya da direk → sağda detay kartı; "Teknik ayrıntı" ile daha fazlası.
 - **2D / 3D:** 2D'de tekerlek ile yakınlaştır, sürükle ile kaydır; 3D'de sürükle döndür, tekerlek yakınlaştır.
 
-Dosyalar: `frontend/src/sim2/` (data.js = senaryo, model.js = hesap, Map2D.jsx, Scene3D.jsx, LiveSim.jsx).
+Dosyalar: `frontend/src/sim2/` (data.js = senaryo, model.js = hesap, met.js = direk ölçüm alanları, Map2D.jsx, Scene3D.jsx, LiveSim.jsx).
 Kıyı çizgisi ve rotalar önceden üretilir:
 ```bash
 cd frontend
@@ -71,7 +74,7 @@ Sunum akışı (2–3 dk):
 1. "Her olayda dur" açık, hız Normal. ▶ → ilk işaret: Ice Petrel Petermann'da Adélie penguen kolonisini işaretliyor.
 2. "Sonraki olay" ile ilerle: balina grubu → diğer gemilere 1–10 dk içinde ulaşıyor (kesikli çizgiler, "uyarı alındı ✓").
 3. Aysberg / rüzgâr / sis: uyarıyı alan gemi bölgede yavaşlıyor (turuncu gemi).
-4. Deception girişinde Ocean Albatros karaya 445 m yaklaşıyor → modül otomatik uyarıyor.
+4. Deception girişinde Ocean Albatros karaya yaklaşıyor → direk otomatik uyarıyor. Basınç düşüşü uyarısı fırtınadan saatler önce geliyor.
 5. "Tüm bölge" → Horseshoe Adası'na giden Türk araştırma gemisi. Sonra 3D'ye geçip döndür ve yakınlaştır.
 
 Ağ istatistikleri (eski rastgele simülasyon motoru, yalnız analiz için): `frontend/src/sim/engine.js`, `npm run test:sim`.

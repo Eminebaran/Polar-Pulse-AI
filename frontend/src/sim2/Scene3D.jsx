@@ -80,10 +80,15 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
     sun.position.set(-200, 300, 150)
     scene.add(sun)
 
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: '#8FB2C4', roughness: 0.85 }))
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: '#8FB2C4', roughness: 0.85, transparent: true, opacity: 0.82, depthWrite: false }))
     sea.rotation.x = -Math.PI / 2
     sea.position.y = -0.02
+    sea.renderOrder = 1
     scene.add(sea)
+    const seabed = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: '#4E7488', roughness: 1 }))
+    seabed.rotation.x = -Math.PI / 2
+    seabed.position.y = -6
+    scene.add(seabed)
 
     // Kara: kıyı halkaları kabartılır (yükseklik görsel amaçlı)
     const landMat = new THREE.MeshStandardMaterial({ color: '#F3F7F9', roughness: 0.9, flatShading: true })
@@ -121,21 +126,33 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
     const modMat = new THREE.MeshStandardMaterial({ color: '#2F7A57' })
     const modules = sim.modules.map((m) => {
       const g = new THREE.Group()
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 3, 8), modMat)
-      mast.position.y = 1.5
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8), modMat)
-      head.position.y = 3.1
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.8), new THREE.MeshStandardMaterial({ color: '#14243A' }))
-      panel.position.y = 1.4; panel.rotation.x = 0.5
+      // Direk: alt kısmı su altında (sensör kapsülü), üst kısmı iletişim + meteoroloji
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 9, 8), modMat)
+      mast.position.y = 0.5
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.2, 12), new THREE.MeshStandardMaterial({ color: '#E8A33D' }))
+      pod.position.y = -3.2
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 8), modMat)
+      head.position.y = 5.1
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2, 6), new THREE.MeshStandardMaterial({ color: '#14243A' }))
+      ant.position.y = 6.3
+      const cups = new THREE.Group()
+      for (let c = 0; c < 3; c++) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.06, 0.06), new THREE.MeshStandardMaterial({ color: '#14243A' }))
+        arm.position.x = 0.6; const cup = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshStandardMaterial({ color: '#E8562A' }))
+        cup.position.x = 1.2; const one = new THREE.Group(); one.add(arm, cup); one.rotation.y = (c * 2 * Math.PI) / 3; cups.add(one)
+      }
+      cups.position.y = 4.6
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.9), new THREE.MeshStandardMaterial({ color: '#14243A' }))
+      panel.position.y = 3.2; panel.rotation.x = 0.5
       const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.0, 32), new THREE.MeshBasicMaterial({ color: '#2F7A57', transparent: true, opacity: 0, side: THREE.DoubleSide }))
-      ring.rotation.x = -Math.PI / 2; ring.position.y = 3.1
-      g.add(mast, head, panel, ring)
-      g.position.copy(W(m.xy, 0.5))
-      g.userData = { kind: 'module', id: m.id, ring }
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 5.1
+      g.add(mast, pod, head, ant, cups, panel, ring)
+      g.position.copy(W(m.xy, 0))
+      g.userData = { kind: 'module', id: m.id, ring, cups }
       g.traverse((o) => { o.userData.pick = { kind: 'module', id: m.id } })
       modGroup.add(g)
       pickables.push(g)
-      const rangeRing = new THREE.Mesh(new THREE.RingGeometry(24.6, 25, 96), new THREE.MeshBasicMaterial({ color: '#2F7A57', transparent: true, opacity: 0.35, side: THREE.DoubleSide }))
+      const rangeRing = new THREE.Mesh(new THREE.RingGeometry(29.6, 30, 96), new THREE.MeshBasicMaterial({ color: '#2F7A57', transparent: true, opacity: 0.35, side: THREE.DoubleSide }))
       rangeRing.rotation.x = -Math.PI / 2; rangeRing.position.copy(W(m.xy, 0.1))
       scene.add(rangeRing)
       return { m, g, rangeRing }
@@ -250,7 +267,9 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
       // Modüller
       modules.forEach(({ m, g, rangeRing }) => {
         g.scale.setScalar(Math.max(1, k * 0.9))
-        const active = P.frame.some((f) => f.module === m.id)
+        const active = P.frame.some((f) => f.links?.includes(m.id))
+        const ser = P.sim.series[m.id], rd = ser[Math.min(ser.length - 1, Math.floor(P.hour * 6))]
+        g.userData.cups.rotation.y += 0.004 * rd.wind
         g.userData.ring.material.opacity = active ? 0.5 + 0.3 * Math.sin(performance.now() / 300) : 0
         rangeRing.visible = P.layers.ranges
       })
