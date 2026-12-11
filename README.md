@@ -2,6 +2,8 @@
 #  PolarPulse AI
 ### Çift Kutuplu Telekoneksiyon Tabanlı Okyanus, Kıta İçi Tarım ve İklim Erken Uyarı Platformu
 
+> **Demoyu çalıştırmak için: [RUNNING.md](RUNNING.md)**
+
 > **İki kutbun eş zamanlı diliyle gezegenin nabzını okumak.**
 
 ##  Proje Hakkında
