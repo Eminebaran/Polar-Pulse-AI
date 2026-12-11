@@ -16,14 +16,10 @@ export function useHardwareMarks(ctxRef) {
   const [connMsg, setConnMsg] = useState('Donanım: bağlı değil')
   const [status, setStatus] = useState(null)
   const [toasts, setToasts] = useState([])
-  const [mapMode, setMapMode] = useState('ship') // 'ship' = gemiye bağla, 'offset' = GPS ofseti
-  const [offsetScale, setOffsetScale] = useState(100)
   const seen = useRef(new Set())
-  const firstFix = useRef({})
   const kbSeq = useRef(1)
   const bridge = useRef(null)
-  const modeRef = useRef({ mapMode, offsetScale })
-  modeRef.current = { mapMode, offsetScale }
+  const nodeRef = useRef(null)
 
   const toast = useCallback((text, kind = 'live') => {
     const id = Math.random().toString(36).slice(2)
@@ -42,17 +38,9 @@ export function useHardwareMarks(ctxRef) {
     const si = sim.ships.findIndex((s) => s.id === shipId)
     const ship = sim.ships[si]
     const f = frame[si]
-    let xy = [f.x, f.y]
-    let mode = 'ship'
-    const hasReal = mark.fix && !mark.demo && Number.isFinite(mark.lat)
-    if (!mark.simulated && modeRef.current.mapMode === 'offset' && hasReal) {
-      const f0 = firstFix.current[mark.src] || (firstFix.current[mark.src] = { lat: mark.lat, lon: mark.lon })
-      const dxKm = ((mark.lon - f0.lon) * 111.32 * Math.cos((f0.lat * Math.PI) / 180))
-      const dyKm = (mark.lat - f0.lat) * 110.57
-      xy = [xy[0] + dxKm * modeRef.current.offsetScale, xy[1] + dyKm * modeRef.current.offsetScale]
-      mode = 'offset'
-    }
-    const [lat, lon] = toLL(xy[0], xy[1])
+    // İşaret, kartın temsil ettiği geminin O ANKİ simülasyon konumuna düşer;
+    // paketteki koordinat yalnızca detay kartında gösterilir.
+    const [lat, lon] = toLL(f.x, f.y)
     const label = nameOfType(mark.type)
     const ev = {
       t: hour, cat: info.cat, icon: info.icon, title: `${label} (${mark.simulated ? 'simüle' : 'canlı'})`,
@@ -62,7 +50,7 @@ export function useHardwareMarks(ctxRef) {
         : `${ship.name} gemisini temsil eden PolarPulse düğümü (${mark.src}) "${label}" işaretledi; işaret iki ESP32 arasında gerçek radyo (ESP-NOW) ile iletildi.`,
       live: !mark.simulated, simulated: !!mark.simulated,
       hw: mark.simulated ? null : { src: mark.src, node: mark.node, seq: mark.seq, dir: mark.dir, lat: mark.lat, lon: mark.lon,
-        fix: !!mark.fix, demo: !!mark.demo, rssi: mark.rssi, gps_t: mark.gps_t, ack: !!mark.ack, mode },
+        possrc: mark.possrc, rssi: mark.rssi, up: mark.up, ack: !!mark.ack },
     }
     setLiveEvents((l) => [...l, ev])
     const rssi = mark.dir === 'rx' && mark.rssi ? `, RSSI ${mark.rssi} dBm` : ''
@@ -77,7 +65,7 @@ export function useHardwareMarks(ctxRef) {
   const onMessage = useCallback((m) => {
     if (m.ev === 'status') {
       setStatus({ ...m, at: Date.now() })
-      if (m.fix && !m.demo && !firstFix.current[m.node]) firstFix.current[m.node] = { lat: m.lat, lon: m.lon }
+      nodeRef.current = m.node
     } else if (m.ev === 'mark' && (m.dir === 'rx' || m.dir === 'tx')) {
       if (m.ack) { toast(`ACK alındı: #${m.seq} numaralı işaret karşı karta ulaştı`, 'ack'); return }
       addLiveMark(m)
@@ -94,11 +82,30 @@ export function useHardwareMarks(ctxRef) {
       onState: ({ connected: c, message }) => {
         setConnected(c)
         setConnMsg(c ? 'Donanım: bağlı' : `Donanım: bağlı değil${message ? ' (' + message + ')' : ''}`)
-        if (!c) setStatus(null)
+        if (!c) { setStatus(null); nodeRef.current = null }
       },
     })
     return () => bridge.current?.destroy()
   }, [])
+
+  // Simülasyon → kart: her 5 sn'de kartın temsil ettiği geminin konumu {"cmd":"pos",...}
+  useEffect(() => {
+    if (!connected) return
+    const sendPos = () => {
+      const node = nodeRef.current
+      const shipId = node && NODE_SHIP[node]
+      const { sim, frame } = ctxRef.current
+      if (!shipId || !sim) return
+      const i = sim.ships.findIndex((s) => s.id === shipId)
+      const f = frame?.[i]
+      if (!f) return
+      const [lat, lon] = toLL(f.x, f.y)
+      bridge.current?.send({ cmd: 'pos', lat: +lat.toFixed(5), lon: +lon.toFixed(5) })
+    }
+    const first = setTimeout(sendPos, 2500)  // kart açılıp ilk durumunu yazsın
+    const id = setInterval(sendPos, 5000)
+    return () => { clearTimeout(first); clearInterval(id) }
+  }, [connected, ctxRef])
 
   const connect = useCallback(async () => {
     try { await bridge.current.connect() } catch (e) { if (e?.name !== 'NotFoundError') toast(`Bağlanamadı: ${e.message}`, 'warn') }
@@ -112,7 +119,7 @@ export function useHardwareMarks(ctxRef) {
 
   // Donanımsız yedek: 1–8 tuşları simüle işaret üretir
   const simulate = useCallback((type, shipId) => {
-    addLiveMark({ src: 'K', seq: kbSeq.current++, type, simulated: true, shipId })
+    addLiveMark({ src: 'K', seq: kbSeq.current++, type, simulated: true, demo: true, shipId })
   }, [addLiveMark])
   useEffect(() => {
     const onKey = (e) => {
@@ -132,6 +139,5 @@ export function useHardwareMarks(ctxRef) {
   return {
     supported: serialSupported(), connected, connMsg, status, toasts, liveEvents,
     connect, disconnect, sendType, simulate, addLiveMark,
-    mapMode, setMapMode, offsetScale, setOffsetScale,
   }
 }

@@ -1,25 +1,29 @@
-# PolarPulse donanım kanıtı: iki ESP32 ile gemiden gemiye ihbar
+# PolarPulse donanım kanıtı: iki ESP32-S3 ile gemiden gemiye ihbar
 
-İki ESP32 kartı birer gemiyi temsil eder: **A = Ice Petrel**, **B = Horseshoe Seferi**.
-Butona basınca konumlu işaret ESP-NOW radyosuyla diğer karta gider, alan kart ACK döner;
-durum LED'lerle ve OLED'de görünür. USB ile bilgisayara bağlı kart, simülasyona (Chrome/Edge, Web Serial) canlı işaret gönderir.
+İki ESP32-S3 kartı birer gemiyi temsil eder: **A = Ice Petrel**, **B = Horseshoe Seferi**.
+Butona basınca işaret ESP-NOW radyosuyla diğer karta gider, alan kart ACK döner; durum LED'lerle ve OLED'de görünür.
+USB ile bilgisayara bağlı kart, simülasyona (Chrome/Edge, Web Serial) canlı işaret gönderir.
 
-> Küçük ölçekli kanıt: ESP-NOW menzili birkaç yüz metredir. Tasarımdaki VHF/AIS menzili (~30 km) değildir.
+> **Küçük ölçekli kanıt:** ESP-NOW menzili birkaç yüz metredir. Tasarımdaki VHF/AIS menzili (~30 km) değildir.
+> **Konum:** Kartlarda GPS yok. Konum ya kartta tanımlı sabit demo koordinatıdır (**SABİT**) ya da simülasyondan
+> gelen o anki gemi konumudur (**SIM**). Gerçek sistemde konum geminin seyir sisteminden (GPS/AIS, NMEA) alınır.
 
-## Kablolama (iki kartta aynı)
+## Kablolama (iki kartta aynı, ESP32-S3 DevKit)
 
 | Parça | Bağlantı |
 |---|---|
-| GPS (NEO-6M) | GPS TX → GPIO16 · GPS RX → GPIO17 · VCC → 3.3V (modül 5V istiyorsa VIN) · GND → GND |
-| OLED SSD1306 (I2C 0x3C) | SDA → GPIO21 · SCL → GPIO22 · VCC → 3.3V · GND → GND |
-| Buton BALINA/HAYVAN | GPIO32 ↔ GND |
-| Buton AYSBERG/BUZ | GPIO33 ↔ GND |
-| Buton HAVA | GPIO25 ↔ GND |
-| Buton SOS | GPIO13 ↔ GND |
+| OLED SSD1306 (I2C 0x3C) | SDA → GPIO8 · SCL → GPIO9 · VCC → 3.3V · GND → GND |
+| Buton BALINA/HAYVAN | GPIO6 ↔ GND |
+| Buton AYSBERG/BUZ | GPIO7 ↔ GND |
+| Buton HAVA | GPIO15 ↔ GND |
+| Buton SOS | GPIO16 ↔ GND |
 | SARI LED "gönderdim" | GPIO4 → 220 Ω → LED uzun bacak (+) · kısa bacak (−) → GND |
-| YEŞİL LED "karşı taraf aldı" | GPIO26 → 220 Ω → LED uzun bacak (+) · kısa bacak (−) → GND |
-| Kalp atışı | Dahili LED (GPIO2), saniyede bir kısa yanar |
-| Buzzer | Yok (kodda `USE_BUZZER 0`; aktif buzzer takarsanız GPIO27 ve `USE_BUZZER 1`) |
+| YEŞİL LED "karşı taraf aldı" | GPIO5 → 220 Ω → LED uzun bacak (+) · kısa bacak (−) → GND |
+| Kalp atışı | Dahili RGB LED (GPIO48; bazı kartlarda 38: kodda `RGB_PIN`) |
+
+- Butonlar dahili pull-up kullanır. 4 bacaklı butonda **çapraz** iki bacağı kullanın: biri pine, diğeri GND'ye. Direnç gerekmez.
+- **Kullanmayın:** GPIO0, 3, 45, 46 (açılış ayarı), 19, 20 (USB), 35–37 (bazı modüllerde PSRAM), 38, 48 (RGB LED).
+- GPS ve buzzer yok. OLED olmasa da kod çalışır.
 
 **LED'ler ne anlatıyor?**
 
@@ -28,56 +32,76 @@ durum LED'lerle ve OLED'de görünür. USB ile bilgisayara bağlı kart, simüla
 | Butona basıldı, ACK bekleniyor | sürekli yanar | sönük | `> AYSBERG #12` |
 | ACK geldi | söner | 2 sn sürekli yanar | `ALINDI ✓` |
 | 3 denemede ACK gelmedi | 2 sn hızlı yanıp söner | sönük | `ULASMADI` |
-| Bu kart karşıdan işaret aldı | — | 3 kez yanıp söner | büyük harfle tip (ör. `AYSBERG`) |
+| Bu kart karşıdan işaret aldı | — | 3 kez yanıp söner | `! AYSBERG`, 3 sn ters renkte yanıp söner |
 
-Butonlar dahili pull-up kullanır: bir ucu pine, diğer ucu GND'ye. Direnç gerekmez.
-GPS ve OLED olmasa da kod çalışır (GPS yoksa demo konum, OLED yoksa ekransız).
+OLED'in üst satırı: kart kimliği, gemi adı ve konum kaynağı (`SIM` / `SABIT`).
 
 ## Kurulum (Arduino IDE)
 
 1. Arduino IDE → Tercihler → "Ek Kart Yöneticisi URL'leri":
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
-2. Kart Yöneticisi → **esp32 (Espressif Systems)** kur (2.x ya da 3.x olur).
-3. Kütüphane Yöneticisi → **TinyGPSPlus** (Mikal Hart), **Adafruit SSD1306**, **Adafruit GFX Library** kur.
-4. `esp32/PolarPulseNode/PolarPulseNode.ino` dosyasını aç. Kart: **ESP32 Dev Module**.
-5. Birinci karta `#define NODE_ID 'A'` ile yükle, ikinci karta `'B'` yapıp yükle.
-   (OLED yoksa `USE_OLED 0`, GPS yoksa `USE_GPS 0` yapabilirsiniz; zorunlu değil.)
-6. Seri Monitör 115200 baud: her 2 saniyede `{"ev":"status",...}` satırı görünmeli.
-   Yükleme sırasında "Connecting..." takılırsa kart üzerindeki BOOT tuşuna basılı tutun.
+2. Kart Yöneticisi → **esp32 (Espressif Systems)**, sürüm 3.x.
+3. Kütüphane Yöneticisi → **Adafruit SSD1306** ve **Adafruit GFX Library** (GPS kütüphanesi gerekmez).
+4. `esp32/PolarPulseNode/PolarPulseNode.ino` dosyasını aç. Kart: **ESP32S3 Dev Module**.
+5. USB portu:
+   - Kartta iki USB varsa **COM/UART** yazan portu kullanın.
+   - Yerel **USB** portunu kullanacaksanız Tools > **USB CDC On Boot: Enabled** yapın.
+6. Birinci karta `#define NODE_ID 'A'` ile yükleyin, ikinci karta `'B'` yapıp yükleyin.
+7. Seri Monitör 115200 baud: her 2 saniyede `{"ev":"status","node":"A","possrc":"fixed",...}` görünmeli.
+   Yükleme "Connecting..." aşamasında takılırsa BOOT tuşuna basılı tutun.
 
-> Bu kod gerçek ESP32 derleyicisiyle derlenmedi (araç indirme izni yoktu). Arduino/ESP-IDF fonksiyonlarını taklit eden
-> başlıklarla core 2.x ve 3.x yolları için sözdizimi kontrolünden hatasız geçti. İlk derlemede hata çıkarsa mesajı olduğu gibi paylaşın.
-> LoRa varyantı yazılmadı (prompt'ta "zaman kalırsa"); ESP-NOW ek donanım gerektirmez.
+> **Bu kod gerçek ESP32 derleyicisiyle derlenmedi** (araç indirme izni yoktu). Arduino/ESP-IDF fonksiyonlarını taklit
+> eden başlıklarla core 2.x/3.x ve A/B düğümleri için sözdizimi kontrolünden hatasız geçti.
+> - İlk derlemede hata çıkarsa mesajı olduğu gibi paylaşın.
+> - `neopixelWrite` hata verirse `USE_RGB_HEARTBEAT 0` yapın; kalp atışı zorunlu değil.
+> - LoRa varyantı yazılmadı; kartlar arasında yalnızca ESP-NOW var.
 
 ## Simülasyona bağlama
 
-1. B kartını USB ile laptopa tak. **Arduino Seri Monitörü kapalı olsun** (port aynı anda tek programa açılır).
+1. B kartını USB ile laptopa takın. **Arduino Seri Monitörü kapalı olsun** (port aynı anda tek programa açılır).
 2. `cd frontend && npm run dev` → **Chrome ya da Edge** ile http://localhost:5173
-3. Sağ üstte **Donanımı Bağla** → listeden kartın portunu seç (CP210x / CH340 / USB Serial).
-4. A kartında AYSBERG butonuna bas → A'nın SARI LED'i yanar, B'nin YEŞİL LED'i 3 kez yanıp söner ve OLED'inde
-   AYSBERG yazar, ardından A'nın SARI'sı söner ve YEŞİL'i 2 sn yanar. Simülasyonda Ice Petrel'in konumunda
-   **CANLI** rozetli işaret ve köşede bildirim çıkar.
-5. Simülasyonda bir gemiye tıkla → **İşaret bırak** → tip seç: bağlı kart (B) radyo ile gönderir, A'nın YEŞİL'i yanıp söner.
+3. Sağ üstte **Donanımı Bağla** → kartın portunu seçin. Kutuda "Donanım: bağlı", düğüm B görünür.
+   Birkaç saniye içinde simülasyon karta konum göndermeye başlar ve konum kaynağı **SIM** olur.
+4. A kartında AYSBERG'e basın:
+   - A'nın SARI LED'i yanar.
+   - B'nin YEŞİL LED'i 3 kez yanıp söner, OLED'i ters renkte yanıp sönerek `! AYSBERG` gösterir.
+   - Ardından A'nın SARI'sı söner, YEŞİL'i 2 sn yanar.
+   - Simülasyonda Ice Petrel'in konumunda **CANLI** işaret ve köşede bildirim çıkar.
+5. Simülasyonda bir gemiye tıklayın → **İşaret bırak** → tip seçin. Bağlı kart (B) radyo ile gönderir, A'nın YEŞİL'i yanıp söner.
 6. Donanım yoksa ya da arıza olursa: klavyede **1–8** tuşları **SİMÜLE** rozetli işaret üretir.
 
-Konum eşleme: **Gemiye bağla** (varsayılan) işareti kartın temsil ettiği geminin o anki simülasyon konumuna koyar;
-gerçek GPS koordinatı detay kartında "Donanım konumu (gerçek, Türkiye)" altında görünür.
-**GPS ofseti** modunda kartın ilk fix'ten bu yana yer değiştirmesi ölçek katsayısıyla büyütülüp gemi konumuna eklenir.
+## Seri protokol
+
+Karttan bilgisayara (satır başına bir JSON; `#` ile başlayanlar debug):
+```
+{"ev":"mark","dir":"rx","node":"B","src":"A","seq":12,"type":5,"lat":-64.15,"lon":-61.95,"possrc":"fixed","rssi":-58,"up":30,"ms":123456}
+{"ev":"mark","dir":"tx",...,"ack":true}
+{"ev":"status","node":"B","possrc":"sim","lat":..,"lon":..,"tx":3,"rx":5,"rssi":-58,"espnow":true}
+{"ev":"ack_timeout","node":"A","seq":13,"type":5}
+```
+Bilgisayardan karta:
+```
+{"cmd":"send","type":5}                  buton basılmış gibi işaret gönder
+{"cmd":"pos","lat":-64.65,"lon":-62.60}  gemi konumu (simülasyon 5 sn'de bir gönderir; 15 sn gelmezse kart SABİT'e döner)
+{"cmd":"status"}                         durumu hemen yaz
+```
 
 ## Paket formatı (23 bayt)
 
-`magic 0x50 | ver 1 | src | dst | seq(2) | type | flags | hops | lat_e7(4) | lon_e7(4) | gps_time(4) | crc16(2)`
-flags: bit0 GPS fix · bit1 ACK · bit2 demo konum. Tipler: 1 balina, 2 orka, 3 fok, 4 penguen,
-5 aysberg, 6 deniz buzu, 7 hava, 8 SOS. ACK paketlerinde `dst` asıl gönderendir.
-Gönderen ACK gelmezse 300 ms arayla en fazla 3 kez gönderir; alan kart (src, seq) ile tekrarları ayıklar.
+`magic 0x50 | ver 2 | src | dst | seq(2) | type | flags | hops | lat_e7(4) | lon_e7(4) | uptime_s(4) | crc16(2)`
+
+- **flags:** bit0 = konum simülasyondan geldi · bit1 = ACK.
+- **Tipler:** 1 balina, 2 orka, 3 fok, 4 penguen, 5 aysberg, 6 deniz buzu, 7 hava, 8 SOS.
+- **dst:** ACK paketlerinde asıl göndereni gösterir (prompt'taki yapıya eklendi).
+- **Tekrar:** ACK gelmezse gönderen 300 ms arayla en fazla 3 kez gönderir; alan kart (src, seq) ile tekrarları ayıklar.
 
 ## Demo öncesi 2 dakikalık kontrol listesi
 
-- [ ] İki kart da güçte; OLED'lerde A ve B yazıyor (GPS satırında FIX / NOFIX / DEMO).
-- [ ] A'da bir buton → A SARI yanar → B YEŞİL 3 kez yanıp söner → A YEŞİL 2 sn yanar, OLED'de ALINDI. Tersini de dene.
+- [ ] İki kart güçte; OLED'lerde `A Ice Petrel` ve `B Horseshoe` yazıyor, sağ üstte `SABIT`.
+- [ ] A'da bir buton: A SARI → B YEŞİL 3 kez + OLED ters renk → A YEŞİL 2 sn, OLED'de ALINDI. Tersini de deneyin.
 - [ ] B kapalıyken A'da buton → A SARI hızlı yanıp söner, OLED'de ULASMADI.
-- [ ] Arduino Seri Monitör kapalı; Chrome'da **Donanımı Bağla** → kutuda "Donanım: bağlı", düğüm B.
-- [ ] A'da AYSBERG → haritada CANLI işaret + bildirim.
+- [ ] Arduino Seri Monitör kapalı; Chrome'da **Donanımı Bağla** → "Donanım: bağlı", düğüm B; birkaç sn sonra OLED'de `SIM`.
+- [ ] A'da AYSBERG → haritada CANLI işaret + bildirim, diğer gemiler bölgede yavaşlıyor.
 - [ ] Simülasyonda gemi → İşaret bırak → A'nın YEŞİL LED'i yanıp söner.
 - [ ] Klavyede 5 → SİMÜLE işaret (yedek plan çalışıyor).
 - [ ] Yedek USB kablosu ve powerbank hazır; kartlar birbirine 1–10 m mesafede.

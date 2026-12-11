@@ -1,44 +1,55 @@
 /*
- * PolarPulse — gemiden gemiye ihbar düğümü (ESP32 + ESP-NOW)
- * ------------------------------------------------------------
- * Küçük ölçekli donanım kanıtı: iki ESP32 kartı birer "gemi" gibi davranır.
- * Butona basınca konumlu bir işaret (balina, aysberg, hava, SOS) radyo ile
- * diğer karta gider; alıcı ACK döner. LED'ler durumu gösterir:
- *   SARI  (GPIO4)  = "gönderdim": ACK beklerken sürekli yanar; ulaşmazsa hızlı yanıp söner
- *   YEŞİL (GPIO26) = "karşı taraf aldı": ACK gelince 2 sn yanar; bu kart işaret alınca 3 kez yanıp söner
- *   Dahili LED (GPIO2) = kalp atışı (sistem çalışıyor)
- * OLED'de gösterir ve bilgisayara satır başına bir JSON yazar (simülasyon Web Serial ile okur).
+ * PolarPulse — gemiden gemiye ihbar düğümü (ESP32-S3 + ESP-NOW)
+ * ----------------------------------------------------------------
+ * Küçük ölçekli donanım kanıtı: iki ESP32-S3 kartı birer "gemi" gibi davranır.
+ *   A = Ice Petrel, B = Horseshoe Seferi
+ * Butona basınca işaret (balina, aysberg, hava, SOS) ESP-NOW radyosuyla diğer karta gider,
+ * alıcı ACK döner. Durum LED'lerle ve OLED'de görünür; bilgisayara satır başına bir JSON yazılır
+ * (simülasyon Web Serial ile okur).
  *
- * NOT: ESP-NOW menzili birkaç yüz metredir. Tasarımdaki VHF/AIS menzili (~30 km)
- * değildir; bu kurulum yalnızca mesaj formatını ve iletim mantığını kanıtlar.
+ * KONUM: Kartta GPS yok. Konum ya sabit demo koordinatıdır (SABİT) ya da simülasyondan seri port
+ * ile gelen o anki gemi konumudur (SIM, {"cmd":"pos",...}). Gerçek sistemde bu bilgi geminin kendi
+ * seyir sisteminden (GPS/AIS, NMEA) alınır.
  *
- * İki kartta AYNI kod çalışır; sadece NODE_ID değişir.
- * Kart: "ESP32 Dev Module". ESP32 Arduino core 2.x ve 3.x ile derlenecek şekilde yazıldı.
- * Kütüphaneler: TinyGPSPlus (Mikal Hart), Adafruit SSD1306, Adafruit GFX.
+ * NOT: ESP-NOW menzili birkaç yüz metredir; tasarımdaki VHF/AIS menzili (~30 km) değildir.
+ * Bu kurulum yalnızca mesaj formatını ve iletim mantığını kanıtlar.
+ *
+ * LED'ler:
+ *   SARI  (GPIO4) "gönderdim": ACK beklerken sürekli; 3 denemede ulaşmazsa 2 sn hızlı yanıp söner
+ *   YEŞİL (GPIO5) "karşı taraf aldı": ACK gelince 2 sn sürekli; bu kart işaret alınca 3 kez yanıp söner
+ *   Dahili RGB LED: kalp atışı (isteğe bağlı)
+ *
+ * Kart: "ESP32S3 Dev Module", ESP32 Arduino core 3.x (2.x ile de derlenecek şekilde yazıldı).
+ * Kütüphaneler: Adafruit SSD1306, Adafruit GFX Library.
  */
 
 // ===================== AYARLAR =====================
 #define NODE_ID 'A'            // 'A' = Ice Petrel, 'B' = Horseshoe Seferi
-#define USE_OLED 1             // OLED kütüphanesi yoksa 0 yapın
-#define USE_GPS 1              // GPS modülü yoksa 0 yapın (demo konum kullanılır)
-#define USE_BUZZER 0           // buzzer yok; takarsanız 1 yapın (aktif buzzer, GPIO27)
+#define USE_OLED 1             // OLED yoksa ya da kütüphane kurulu değilse 0
+#define USE_RGB_HEARTBEAT 1    // dahili RGB LED ile kalp atışı (derleme hatası verirse 0)
+#define RGB_PIN 48             // bazı S3 kartlarında 38
 
-#define DEMO_LAT 39.9208       // GPS fix yoksa kullanılacak sabit demo konum (Ankara)
-#define DEMO_LON 32.8541
+// Sabit demo konumları (simülasyon bağlı değilken kullanılır)
+#if NODE_ID == 'A'
+#define DEMO_LAT -64.15        // Gerlache Boğazı civarı
+#define DEMO_LON -61.95
+#define SHIP_SHORT "Ice Petrel"
+#else
+#define DEMO_LAT -67.80        // Horseshoe Adası civarı
+#define DEMO_LON -67.35
+#define SHIP_SHORT "Horseshoe"
+#endif
+#define SIM_POS_TIMEOUT_MS 15000  // bu süre simülasyondan konum gelmezse SABİT'e dön
 
 #define ESPNOW_CHANNEL 1
-#define PIN_GPS_RX 16          // ESP32 RX2  <- GPS TX
-#define PIN_GPS_TX 17          // ESP32 TX2  -> GPS RX
-#define PIN_SDA 21
-#define PIN_SCL 22
-#define PIN_BTN_ANIMAL 32      // BALINA / HAYVAN
-#define PIN_BTN_ICE 33         // AYSBERG / BUZ
-#define PIN_BTN_WEATHER 25     // HAVA DEĞİŞİMİ
-#define PIN_BTN_SOS 13         // SOS / KAZA
-#define PIN_BUZZER 27          // yalnızca USE_BUZZER 1 ise kullanılır
-#define PIN_LED_HEART 2        // dahili LED: kalp atışı
+#define PIN_SDA 8
+#define PIN_SCL 9
+#define PIN_BTN_ANIMAL 6       // BALINA / HAYVAN
+#define PIN_BTN_ICE 7          // AYSBERG / BUZ
+#define PIN_BTN_WEATHER 15     // HAVA DEĞİŞİMİ
+#define PIN_BTN_SOS 16         // SOS / KAZA
 #define PIN_LED_YELLOW 4       // SARI  "gönderdim"       (GPIO4 → 220 Ω → LED → GND)
-#define PIN_LED_GREEN 26       // YEŞİL "karşı taraf aldı" (GPIO26 → 220 Ω → LED → GND)
+#define PIN_LED_GREEN 5        // YEŞİL "karşı taraf aldı" (GPIO5 → 220 Ω → LED → GND)
 
 // ===================================================
 #include <Arduino.h>
@@ -46,9 +57,6 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <Wire.h>
-#if USE_GPS
-#include <TinyGPS++.h>
-#endif
 #if USE_OLED
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
@@ -75,12 +83,10 @@ const char *typeName(uint8_t t) {
 }
 
 // ---------- Paket (23 bayt, sabit boyut) ----------
-// Düşük bant genişliği (uydu/VHF) hikâyesiyle uyumlu: işaret = birkaç düzine bayt.
 #define PKT_MAGIC 0x50
-#define PKT_VER 1
-#define F_GPSFIX 0x01
-#define F_ACK 0x02
-#define F_DEMO 0x04
+#define PKT_VER 2
+#define F_POS_SIM 0x01   // bit0: konum simülasyondan geldi
+#define F_ACK 0x02       // bit1: ACK paketi
 
 struct __attribute__((packed)) Packet {
   uint8_t magic;
@@ -89,11 +95,11 @@ struct __attribute__((packed)) Packet {
   char dst;          // '*' = herkese; ACK paketlerinde asıl gönderen
   uint16_t seq;      // gönderenin sıra numarası
   uint8_t type;      // MarkType
-  uint8_t flags;     // bit0 gpsFix, bit1 ACK, bit2 demo/sabit konum
+  uint8_t flags;
   uint8_t hops;      // kaç kez aktarıldı (şimdilik 0)
   int32_t lat_e7;    // enlem × 1e7
   int32_t lon_e7;    // boylam × 1e7
-  uint32_t gps_time; // GPS unix zamanı (yoksa 0)
+  uint32_t uptime_s; // gönderen kartın açık kalma süresi (s)
   uint16_t crc;      // CRC16-CCITT (crc alanı hariç)
 };
 
@@ -130,42 +136,19 @@ bool alreadySeen(char src, uint16_t seq) {
   return false;
 }
 
-// ---------- GPS ----------
-#if USE_GPS
-TinyGPSPlus gps;
-HardwareSerial gpsSerial(2);
-#endif
-bool hasFix = false, hasLast = false;
+// ---------- Konum (SABİT ya da SIM) ----------
 double curLat = DEMO_LAT, curLon = DEMO_LON;
-uint8_t sats = 0;
-uint32_t gpsUnix = 0;
-
-// Gün sayısından unix zamanı (Howard Hinnant algoritması)
-uint32_t toUnix(int y, int m, int d, int hh, int mm, int ss) {
-  y -= m <= 2;
-  int era = (y >= 0 ? y : y - 399) / 400;
-  unsigned yoe = (unsigned)(y - era * 400);
-  unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-  unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  long days = era * 146097L + (long)doe - 719468L;
-  return (uint32_t)(days * 86400L + hh * 3600L + mm * 60L + ss);
-}
-
-void pollGps() {
-#if USE_GPS
-  // Bloklamadan, gelen baytları besle
-  int n = 0;
-  while (gpsSerial.available() && n++ < 256) gps.encode(gpsSerial.read());
-  sats = gps.satellites.isValid() ? gps.satellites.value() : 0;
-  hasFix = gps.location.isValid() && gps.location.age() < 5000;
-  if (hasFix) { curLat = gps.location.lat(); curLon = gps.location.lng(); hasLast = true; }
-  if (gps.date.isValid() && gps.time.isValid() && gps.date.year() > 2020) {
-    gpsUnix = toUnix(gps.date.year(), gps.date.month(), gps.date.day(), gps.time.hour(), gps.time.minute(), gps.time.second());
+bool simPos = false;
+uint32_t lastSimPosMs = 0;
+bool posFromSim() { return simPos; }
+void servicePosition() {
+  if (simPos && millis() - lastSimPosMs > SIM_POS_TIMEOUT_MS) {   // simülasyon sustu → sabit konuma dön
+    simPos = false;
+    curLat = DEMO_LAT;
+    curLon = DEMO_LON;
+    Serial.println("# Simulasyondan konum gelmiyor, SABIT konuma donuldu");
   }
-#endif
 }
-// Fix yoksa son bilinen konum, o da yoksa demo konum
-bool usingDemo() { return !hasFix && !hasLast; }
 
 // ---------- OLED ----------
 #if USE_OLED
@@ -175,22 +158,28 @@ bool oledOk = false;
 char lastLine[24] = "Hazir";
 char lastSub[24] = "";
 uint8_t bigType = 0;
-uint32_t bigUntil = 0;
+uint32_t alertUntil = 0;        // alım uyarısı (büyük yazı + ters renk yanıp sönme) bitişi
 enum AckView : uint8_t { AV_NONE, AV_WAIT, AV_OK, AV_FAIL };
 AckView ackView = AV_NONE;
+bool oledInverted = false;
 
 void drawOled() {
 #if USE_OLED
   if (!oledOk) return;
+  uint32_t now = millis();
   oled.clearDisplay();
   oled.setTextColor(SSD1306_WHITE);
   oled.setTextSize(1);
   oled.setCursor(0, 0);
-  oled.printf("%c %s %usat", NODE_ID, hasFix ? "FIX" : (usingDemo() ? "DEMO" : "NOFIX"), sats);
+  oled.printf("%c %s", NODE_ID, SHIP_SHORT);
+  oled.setCursor(posFromSim() ? 110 : 98, 0);
+  oled.print(posFromSim() ? "SIM" : "SABIT");
   oled.drawLine(0, 10, 127, 10, SSD1306_WHITE);
-  if (millis() < bigUntil) {
+
+  if (now < alertUntil) {
     oled.setTextSize(2);
     oled.setCursor(0, 16);
+    oled.print("! ");
     oled.print(typeName(bigType));
     oled.setTextSize(1);
     oled.setCursor(0, 38);
@@ -198,7 +187,7 @@ void drawOled() {
   } else {
     oled.setCursor(0, 16);
     oled.print(lastLine);
-    if (ackView == AV_OK) {            // "ALINDI ✓" (yazı tipinde ✓ yok, çizgiyle çizilir)
+    if (ackView == AV_OK) {             // "ALINDI ✓" (yazı tipinde ✓ yok, çizgiyle çizilir)
       oled.setTextSize(2);
       oled.setCursor(0, 30);
       oled.print("ALINDI");
@@ -220,16 +209,20 @@ void drawOled() {
   oled.setCursor(0, 54);
   oled.printf("tx%lu rx%lu %ddBm", (unsigned long)txCount, (unsigned long)rxCount, lastRssi);
   oled.display();
+
+  // Alım uyarısı: 3 sn boyunca ters renkte yanıp sön (250 ms)
+  bool inv = (now < alertUntil) && ((now / 250) % 2);
+  if (inv != oledInverted) { oled.invertDisplay(inv); oledInverted = inv; }
 #endif
 }
 
-// ---------- LED'ler ve (isteğe bağlı) buzzer: millis() tabanlı durum makinesi, delay() yok ----------
+// ---------- LED'ler: millis() tabanlı durum makinesi, delay() yok ----------
 enum YellowMode : uint8_t { Y_OFF, Y_SOLID, Y_FAIL };
 enum GreenMode : uint8_t { G_OFF, G_SOLID, G_BLINK };
 YellowMode yMode = Y_OFF;
 GreenMode gMode = G_OFF;
 uint32_t yUntil = 0, gUntil = 0, gNext = 0;
-uint8_t gToggles = 0;  // G_BLINK: kalan aç/kapa geçişi
+uint8_t gToggles = 0;
 bool gOn = false;
 
 void yellowSending() { yMode = Y_SOLID; }
@@ -238,34 +231,27 @@ void yellowOff() { yMode = Y_OFF; }
 void greenAcked() { gMode = G_SOLID; gUntil = millis() + 2000; }
 void greenReceived() { gMode = G_BLINK; gToggles = 6; gOn = false; gNext = millis(); }  // 3 kez yanıp sön
 
-#if USE_BUZZER
-uint8_t beepsLeft = 0;
-bool beepOn = false;
-uint32_t beepNext = 0;
-void startBeeps(uint8_t n) { beepsLeft = n; beepOn = false; beepNext = millis(); }
-void serviceBuzzer() {
-  if ((!beepsLeft && !beepOn) || millis() < beepNext) return;
-  beepOn = !beepOn;
-  digitalWrite(PIN_BUZZER, beepOn ? HIGH : LOW);
-  if (!beepOn) beepsLeft--;
-  beepNext = millis() + 120;
-}
+void setHeartbeat(bool on) {
+#if USE_RGB_HEARTBEAT
+  static int8_t last = -1;
+  if (last == (int8_t)on) return;
+  last = on;
+  neopixelWrite(RGB_PIN, 0, on ? 12 : 0, on ? 20 : 0);  // soluk camgöbeği
 #else
-void startBeeps(uint8_t) {}
-void serviceBuzzer() {}
+  (void)on;
 #endif
+}
 
 void serviceLeds() {
   uint32_t now = millis();
-  // SARI
   bool y = false;
   if (yMode == Y_SOLID) y = true;
   else if (yMode == Y_FAIL) {
     if (now >= yUntil) yMode = Y_OFF;
-    else y = (now / 100) % 2;          // 2 sn boyunca hızlı yanıp sönme
+    else y = (now / 100) % 2;          // 2 sn hızlı yanıp sönme
   }
   digitalWrite(PIN_LED_YELLOW, y ? HIGH : LOW);
-  // YEŞİL
+
   if (gMode == G_SOLID) {
     if (now >= gUntil) gMode = G_OFF;
     digitalWrite(PIN_LED_GREEN, gMode == G_SOLID ? HIGH : LOW);
@@ -278,23 +264,21 @@ void serviceLeds() {
   } else {
     digitalWrite(PIN_LED_GREEN, LOW);
   }
-  // Kalp atışı: her saniye 60 ms
-  digitalWrite(PIN_LED_HEART, (now % 1000) < 60 ? HIGH : LOW);
-  serviceBuzzer();
+  setHeartbeat((now % 1000) < 60);
 }
 
 // ---------- Seri JSON ----------
 void printMark(const char *dir, const Packet &p, int rssi, bool ack) {
   Serial.printf("{\"ev\":\"mark\",\"dir\":\"%s\",\"node\":\"%c\",\"src\":\"%c\",\"seq\":%u,\"type\":%u,"
-                "\"lat\":%.6f,\"lon\":%.6f,\"fix\":%s,\"demo\":%s,\"rssi\":%d,\"gps_t\":%lu,\"ms\":%lu%s}\n",
+                "\"lat\":%.6f,\"lon\":%.6f,\"possrc\":\"%s\",\"rssi\":%d,\"up\":%lu,\"ms\":%lu%s}\n",
                 dir, NODE_ID, p.src, p.seq, p.type, p.lat_e7 / 1e7, p.lon_e7 / 1e7,
-                (p.flags & F_GPSFIX) ? "true" : "false", (p.flags & F_DEMO) ? "true" : "false",
-                rssi, (unsigned long)p.gps_time, (unsigned long)millis(), ack ? ",\"ack\":true" : "");
+                (p.flags & F_POS_SIM) ? "sim" : "fixed", rssi, (unsigned long)p.uptime_s,
+                (unsigned long)millis(), ack ? ",\"ack\":true" : "");
 }
 void printStatus() {
-  Serial.printf("{\"ev\":\"status\",\"node\":\"%c\",\"fix\":%s,\"demo\":%s,\"sats\":%u,\"lat\":%.6f,\"lon\":%.6f,"
+  Serial.printf("{\"ev\":\"status\",\"node\":\"%c\",\"possrc\":\"%s\",\"lat\":%.6f,\"lon\":%.6f,"
                 "\"tx\":%lu,\"rx\":%lu,\"rssi\":%d,\"espnow\":%s}\n",
-                NODE_ID, hasFix ? "true" : "false", usingDemo() ? "true" : "false", sats, curLat, curLon,
+                NODE_ID, posFromSim() ? "sim" : "fixed", curLat, curLon,
                 (unsigned long)txCount, (unsigned long)rxCount, lastRssi, espnowOk ? "true" : "false");
 }
 
@@ -319,20 +303,17 @@ void enqueueRx(const uint8_t *data, int len, int rssi) {
 }
 
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-// Core 3.x (ESP-IDF 5): alım bilgisi RSSI'yi de içerir
+// Core 3.x: alım bilgisi RSSI'yi içerir
 void onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
   int rssi = (info && info->rx_ctrl) ? info->rx_ctrl->rssi : 0;
   enqueueRx(data, len, rssi);
 }
 #else
-// Core 2.x: RSSI yok → karışık (promiscuous) mod ile son yönetim çerçevesinin RSSI'si yakalanır
-void onEspNowRecv(const uint8_t *mac, const uint8_t *data, int len) {
-  enqueueRx(data, len, promiscRssi);
-}
+// Core 2.x: RSSI yok → karışık modda son yönetim çerçevesinin RSSI'si
+void onEspNowRecv(const uint8_t *mac, const uint8_t *data, int len) { enqueueRx(data, len, promiscRssi); }
 void onPromisc(void *buf, wifi_promiscuous_pkt_type_t type) {
   if (type != WIFI_PKT_MGMT) return;
-  const wifi_promiscuous_pkt_t *pkt = (const wifi_promiscuous_pkt_t *)buf;
-  promiscRssi = pkt->rx_ctrl.rssi;
+  promiscRssi = ((const wifi_promiscuous_pkt_t *)buf)->rx_ctrl.rssi;
 }
 #endif
 
@@ -374,11 +355,11 @@ void sendMark(uint8_t type) {
   p.magic = PKT_MAGIC; p.ver = PKT_VER; p.src = NODE_ID; p.dst = '*';
   p.seq = nextSeq++;
   p.type = type;
-  p.flags = (hasFix ? F_GPSFIX : 0) | (usingDemo() ? F_DEMO : 0);
+  p.flags = posFromSim() ? F_POS_SIM : 0;
   p.hops = 0;
   p.lat_e7 = (int32_t)lround(curLat * 1e7);
   p.lon_e7 = (int32_t)lround(curLon * 1e7);
-  p.gps_time = gpsUnix;
+  p.uptime_s = millis() / 1000;
   radioSend(p);
   txCount++;
   pending = {true, p, 1, millis()};
@@ -391,8 +372,7 @@ void sendMark(uint8_t type) {
 }
 
 void serviceRetries() {
-  if (!pending.active) return;
-  if (millis() - pending.lastMs < 300) return;
+  if (!pending.active || millis() - pending.lastMs < 300) return;
   if (pending.sends >= 3) {
     pending.active = false;
     Serial.printf("{\"ev\":\"ack_timeout\",\"node\":\"%c\",\"seq\":%u,\"type\":%u}\n", NODE_ID, pending.p.seq, pending.p.type);
@@ -410,6 +390,7 @@ void sendAck(const Packet &in) {
   Packet a = {};
   a.magic = PKT_MAGIC; a.ver = PKT_VER; a.src = NODE_ID; a.dst = in.src;
   a.seq = in.seq; a.type = in.type; a.flags = F_ACK;
+  a.uptime_s = millis() / 1000;
   radioSend(a);
 }
 
@@ -427,17 +408,16 @@ void handlePacket(const Packet &p, int rssi) {
     }
     return;
   }
-  sendAck(p);                       // tekrar gelse bile ACK dön (gönderen denemeyi bıraksın)
+  sendAck(p);                        // tekrar gelse bile ACK dön (gönderen denemeyi bıraksın)
   if (alreadySeen(p.src, p.seq)) return;
   rxCount++;
   printMark("rx", p, rssi, false);
   bigType = p.type;
-  bigUntil = millis() + 4000;
+  alertUntil = millis() + 3000;
   snprintf(lastLine, sizeof(lastLine), "< %s #%u", typeName(p.type), p.seq);
   snprintf(lastSub, sizeof(lastSub), "%c'den, %d dBm", p.src, rssi);
   ackView = AV_NONE;
   greenReceived();
-  startBeeps(2);
 }
 
 void serviceRx() {
@@ -453,7 +433,7 @@ void serviceRx() {
   }
 }
 
-// ---------- Butonlar (50 ms debounce) ----------
+// ---------- Butonlar (50 ms debounce, basılınca LOW) ----------
 struct Btn { uint8_t pin; uint8_t type; bool stable; bool last; uint32_t changed; };
 Btn btns[] = {
   {PIN_BTN_ANIMAL, T_WHALE, true, true, 0},
@@ -467,28 +447,45 @@ void serviceButtons() {
     if (r != b.last) { b.last = r; b.changed = millis(); }
     if (millis() - b.changed > 50 && r != b.stable) {
       b.stable = r;
-      if (!r) sendMark(b.type);   // basıldı (INPUT_PULLUP → LOW)
+      if (!r) sendMark(b.type);
     }
   }
 }
 
-// ---------- Bilgisayardan komut: {"cmd":"send","type":5} ----------
-char cmdBuf[160];
-uint8_t cmdLen = 0;
+// ---------- Bilgisayardan komutlar ----------
+// {"cmd":"send","type":5}               → buton basılmış gibi işaret gönder
+// {"cmd":"pos","lat":-64.6,"lon":-62.6} → konumu simülasyondan al (SIM)
+// {"cmd":"status"}                      → durumu hemen yaz
+bool jsonNumber(const char *line, const char *key, double &out) {
+  const char *k = strstr(line, key);
+  if (!k) return false;
+  k = strchr(k + strlen(key), ':');
+  if (!k) return false;
+  char *end = nullptr;
+  out = strtod(k + 1, &end);
+  return end && end != k + 1;
+}
 void handleCommand(const char *line) {
   if (!strstr(line, "\"cmd\"")) return;
   if (strstr(line, "\"send\"")) {
-    const char *t = strstr(line, "\"type\"");
-    if (!t) return;
-    t = strchr(t, ':');
-    if (!t) return;
-    int type = atoi(t + 1);
-    if (type >= 1 && type <= 8) sendMark((uint8_t)type);
+    double t;
+    if (jsonNumber(line, "\"type\"", t) && t >= 1 && t <= 8) sendMark((uint8_t)t);
     else Serial.println("# Gecersiz tip");
+  } else if (strstr(line, "\"pos\"")) {
+    double la, lo;
+    if (jsonNumber(line, "\"lat\"", la) && jsonNumber(line, "\"lon\"", lo) &&
+        la >= -90 && la <= 90 && lo >= -180 && lo <= 180) {
+      curLat = la;
+      curLon = lo;
+      simPos = true;
+      lastSimPosMs = millis();
+    }
   } else if (strstr(line, "\"status\"")) {
     printStatus();
   }
 }
+char cmdBuf[160];
+uint8_t cmdLen = 0;
 void serviceSerial() {
   while (Serial.available()) {
     char c = Serial.read();
@@ -505,23 +502,15 @@ void serviceSerial() {
 // ===================================================
 void setup() {
   Serial.begin(115200);
-  delay(200);
-  Serial.printf("# PolarPulse dugum %c basliyor (core %d)\n", NODE_ID, ESP_ARDUINO_VERSION_MAJOR);
+  uint32_t t0 = millis();
+  while (!Serial && millis() - t0 < 1500) { }  // yerel USB (CDC) için kısa bekleme; en fazla 1,5 sn
+  Serial.printf("# PolarPulse dugum %c (%s) basliyor, core %d\n", NODE_ID, SHIP_SHORT, ESP_ARDUINO_VERSION_MAJOR);
 
-  pinMode(PIN_LED_HEART, OUTPUT);
   pinMode(PIN_LED_YELLOW, OUTPUT);
   pinMode(PIN_LED_GREEN, OUTPUT);
-#if USE_BUZZER
-  pinMode(PIN_BUZZER, OUTPUT);
-  digitalWrite(PIN_BUZZER, LOW);
-#endif
   for (auto &b : btns) pinMode(b.pin, INPUT_PULLUP);
   memset(seen, 0xFF, sizeof(seen));
   nextSeq = (uint16_t)(esp_random() & 0x7FFF);  // yeniden başlatmada seq çakışmasın
-
-#if USE_GPS
-  gpsSerial.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
-#endif
 
 #if USE_OLED
   Wire.begin(PIN_SDA, PIN_SCL);
@@ -539,12 +528,12 @@ void setup() {
 
 uint32_t lastStatus = 0, lastDraw = 0;
 void loop() {
-  pollGps();
   serviceRx();
   serviceButtons();
   serviceSerial();
   serviceRetries();
+  servicePosition();
   serviceLeds();
   if (millis() - lastStatus > 2000) { lastStatus = millis(); printStatus(); }
-  if (millis() - lastDraw > 200) { lastDraw = millis(); drawOled(); }
+  if (millis() - lastDraw > 120) { lastDraw = millis(); drawOled(); }
 }

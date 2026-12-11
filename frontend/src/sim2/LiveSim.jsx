@@ -333,20 +333,16 @@ function DropMark({ hw, shipId }) {
 const sim_name = (node) => ({ A: 'Ice Petrel', B: 'Horseshoe Seferi' })[node]
 
 function HwBlock({ hw }) {
-  const gps = hw.fix && !hw.demo ? 'FIX' : hw.demo ? 'DEMO (sabit konum)' : 'NO FIX (son bilinen konum)'
   return (
     <div className="hw-block">
-      <b>Donanım konumu (gerçek, Türkiye)</b>
+      <b>Donanım paketi</b>
       <dl>
         <dt>Düğüm</dt><dd>{hw.src}{hw.dir === 'rx' ? ` → alan kart ${hw.node}` : ' (bağlı kart gönderdi)'} · sıra #{hw.seq}</dd>
-        <dt>GPS</dt><dd>{gps}</dd>
-        <dt>Koordinat</dt><dd>{Number.isFinite(hw.lat) ? `${hw.lat.toFixed(5)}, ${hw.lon.toFixed(5)}` : '—'}</dd>
+        <dt>Paketteki konum</dt><dd>{Number.isFinite(hw.lat) ? `${hw.lat.toFixed(4)}, ${hw.lon.toFixed(4)}` : '—'}</dd>
+        <dt>Konum kaynağı</dt><dd>{hw.possrc === 'sim' ? 'SIM (simülasyondan gelen gemi konumu)' : 'SABİT (kartta tanımlı demo konum)'}</dd>
         <dt>RSSI</dt><dd>{hw.dir === 'rx' && hw.rssi ? `${hw.rssi} dBm` : '— (gönderen kart)'}</dd>
-        {hw.gps_t ? <><dt>GPS zamanı</dt><dd>{new Date(hw.gps_t * 1000).toLocaleString('tr-TR')}</dd></> : null}
       </dl>
-      <p className="hint">{hw.mode === 'offset'
-        ? 'Haritadaki konum: gemi konumu + gerçek GPS yer değiştirmesi (ölçekli).'
-        : 'Haritadaki konum simülasyon gemisine eşlendi ("gemiye bağla" modu). Kartlar arası ESP-NOW menzili birkaç yüz metredir; bu küçük ölçekli bir kanıttır, tasarımdaki ~30 km VHF menzili değildir.'}</p>
+      <p className="hint">Haritada işaret, kartın temsil ettiği geminin o anki konumunda gösterilir. Kartlarda GPS yok; gerçek sistemde konum geminin seyir sisteminden (GPS/AIS) gelir. Kartlar arası ESP-NOW menzili birkaç yüz metredir: bu küçük ölçekli bir kanıttır, tasarımdaki ~30 km VHF menzili değildir.</p>
     </div>
   )
 }
@@ -364,26 +360,20 @@ function HardwareBox({ hw }) {
           ? <button className="btn-ghost hw-btn" onClick={hw.disconnect}>Bağlantıyı kes</button>
           : <button className="primary hw-btn" onClick={hw.connect}>Donanımı Bağla</button>
       ) : (
-        <p className="hint">Web Serial yalnızca Chrome/Edge'de çalışır. Yedek: klavyede 1–8 tuşları SİMÜLE işaret üretir.</p>
+        <>
+          <button className="primary hw-btn" disabled>Donanımı Bağla</button>
+          <p className="hint">Web Serial yalnızca Chrome ve Edge'de çalışır. Yedek: klavyede 1–8 tuşları SİMÜLE işaret üretir.</p>
+        </>
       )}
       {st && (
         <dl className="hw-stat">
           <dt>Düğüm</dt><dd>{st.node} · {sim_name(st.node) || '?'}</dd>
-          <dt>GPS</dt><dd>{st.fix ? `FIX · ${st.sats} uydu` : st.demo ? 'DEMO konum' : `NO FIX · ${st.sats} uydu`}</dd>
+          <dt>Konum</dt><dd>{st.possrc === 'sim' ? 'SIM' : 'SABİT'}</dd>
           <dt>tx / rx</dt><dd>{st.tx} / {st.rx}</dd>
           <dt>Son RSSI</dt><dd>{st.rssi ? `${st.rssi} dBm` : '—'}</dd>
         </dl>
       )}
-      <div className="hw-mode">
-        <div className="seg-mini" role="radiogroup" aria-label="Konum eşleme">
-          <button role="radio" aria-checked={hw.mapMode === 'ship'} className={hw.mapMode === 'ship' ? 'on' : ''} onClick={() => hw.setMapMode('ship')}>Gemiye bağla</button>
-          <button role="radio" aria-checked={hw.mapMode === 'offset'} className={hw.mapMode === 'offset' ? 'on' : ''} onClick={() => hw.setMapMode('offset')}>GPS ofseti</button>
-        </div>
-        {hw.mapMode === 'offset' && (
-          <label className="hw-scale">Ölçek ×<input type="number" min="1" max="5000" value={hw.offsetScale} onChange={(e) => hw.setOffsetScale(Math.max(1, +e.target.value || 1))} /></label>
-        )}
-      </div>
-      <p className="hw-note">Klavye 1–8: donanımsız SİMÜLE işaret</p>
+      <p className="hw-note">Küçük ölçekli kanıt (ESP-NOW, birkaç yüz m). Klavye 1–8: donanımsız SİMÜLE işaret.</p>
     </div>
   )
 }
