@@ -1,4 +1,4 @@
-# Polar-Pulse-AI
+# PolarPulse AI
 #  PolarPulse AI
 ### Çift Kutuplu Telekoneksiyon Tabanlı Okyanus, Kıta İçi Tarım ve İklim Erken Uyarı Platformu
 
