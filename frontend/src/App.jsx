@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import ChartMap from './ChartMap.jsx'
-import SimView from './sim/SimView.jsx'
+import LiveSim from './sim2/LiveSim.jsx'
 import Timeline from './Timeline.jsx'
 import { AgriPanel, DecisionRail, LivePanel, ModelPanel, PointInspector } from './Panels.jsx'
 
 const CASE = 'campbell-2018'
 const TABS = [
-  ['sim', 'İhbar ağı simülasyonu'],
+  ['sim', 'Canlı harita simülasyonu'],
   ['case', 'Mayıs 2018 fırtınası'],
   ['live', 'Canlı tahmin'],
   ['agri', 'Tarım'],
@@ -88,7 +88,7 @@ export default function App() {
             onVoyage={setVoyage} setT={setT} />
         </main>
       )}
-      {tab === 'sim' && <SimView />}
+      {tab === 'sim' && <LiveSim />}
       {tab === 'live' && <LivePanel meta={meta} />}
       {tab === 'agri' && <AgriPanel />}
       {tab === 'model' && <ModelPanel />}
