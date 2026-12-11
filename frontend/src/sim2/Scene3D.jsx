@@ -110,6 +110,51 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
       scene.add(s)
     }
 
+    // Koruma alanları (ASPA / ASMA): deniz yüzeyinde yarı saydam alan
+    const areaGroup = new THREE.Group()
+    const areaPick = []
+    for (const a of sim.areas) {
+      const col = a.kind === 'ASPA' ? '#B0306A' : '#6E56B8'
+      const shape = a.poly
+        ? new THREE.Shape(a.poly.map((q) => new THREE.Vector2(q[0], q[1])))
+        : (() => { const sh = new THREE.Shape(); sh.absarc(a.xy[0], a.xy[1], Math.max(0.35, a.rKm), 0, Math.PI * 2); return sh })()
+      const g = new THREE.ShapeGeometry(shape, 48)
+      g.rotateX(-Math.PI / 2)
+      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: a.kind === 'ASPA' ? 0.28 : 0.1, depthWrite: false, side: THREE.DoubleSide }))
+      mesh.position.y = 0.06
+      mesh.renderOrder = 2
+      const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(shape.getPoints(48).map((v) => new THREE.Vector3(v.x, 0.1, -v.y))),
+        new THREE.LineBasicMaterial({ color: col }))
+      mesh.userData.pick = { kind: 'area', id: a.id }
+      areaGroup.add(mesh, edge)
+      areaPick.push(mesh)
+      if (a.alert) {
+        const lb = textSprite(a.code, { color: col, bg: null, size: 24, weight: 600, px: 0.02 })
+        lb.position.copy(W(a.xy, 2.5))
+        areaGroup.add(lb)
+      }
+    }
+    scene.add(areaGroup)
+
+    // COMNAP bilim istasyonları
+    const stnGroup = new THREE.Group()
+    const stnPick = []
+    const hostIds = new Set(sim.modules.map((m) => m.host?.id).filter(Boolean))
+    for (const st of sim.stations) {
+      const g = new THREE.Group()
+      const mat = new THREE.MeshStandardMaterial({ color: hostIds.has(st.id) ? '#1F4E79' : '#F7F9FA' })
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8, 1.1), mat)
+      box.position.y = 0.9
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.7, 4), new THREE.MeshStandardMaterial({ color: '#1F4E79' }))
+      roof.position.y = 1.65; roof.rotation.y = Math.PI / 4
+      g.add(box, roof)
+      g.position.copy(W(st.xy, 0.4))
+      g.traverse((o) => { o.userData.pick = { kind: 'station', id: st.id } })
+      stnGroup.add(g)
+      stnPick.push(g)
+    }
+    scene.add(stnGroup)
+
     // Rotalar
     const routeGroup = new THREE.Group()
     for (const sh of sim.ships) {
@@ -228,7 +273,7 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return
       const r = renderer.domElement.getBoundingClientRect()
       ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera)
-      const hits = ray.intersectObjects([...pickables, ...pinGroup.children], true)
+      const hits = ray.intersectObjects([...pickables, ...pinGroup.children, ...(propsRef.current.layers.stations ? stnPick : []), ...(propsRef.current.layers.areas ? areaPick : [])], true)
       const hit = hits.find((h) => h.object.userData.pick)
       if (hit) propsRef.current.onSelect(hit.object.userData.pick)
     }
@@ -279,6 +324,9 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
         rangeRing.visible = P.layers.ranges
       })
       routeGroup.visible = P.layers.routes
+      areaGroup.visible = P.layers.areas
+      stnGroup.visible = P.layers.stations
+      stnGroup.children.forEach((g) => g.scale.setScalar(Math.max(1, k * 0.7)))
 
       // İşaretler
       const live = new Set(P.pins.map((p) => p.id))

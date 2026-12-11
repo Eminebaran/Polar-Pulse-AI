@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { CATEGORIES, MAST_SPEC, MODULE_RANGE_KM, PLACES, SAFE_KM } from './data.js'
-import { STATUS, simulate, toLL, toXY } from './model.js'
+import { NAV_STATUS, STATUS, aisInterval, simulate, toLL, toXY } from './model.js'
+import { RULES, STATION_SOURCE } from './refs.js'
+import { parseAisCsv } from './ais.js'
 import Map2D from './Map2D.jsx'
 import { useHardwareMarks } from './hardware/useHardwareMarks.js'
 import { HW_TYPES, NODE_SHIP } from './hardware/types.js'
@@ -38,14 +40,15 @@ export function nearestPlace(xy) {
 export default function LiveSim() {
   const ctxRef = useRef({})
   const hw = useHardwareMarks(ctxRef)
-  const sim = useMemo(() => simulate(hw.liveEvents), [hw.liveEvents])
+  const [ais, setAis] = useState({ ships: [], warnings: [], error: null, file: null })
+  const sim = useMemo(() => simulate(hw.liveEvents, ais.ships), [hw.liveEvents, ais.ships])
   const [hour, setHour] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(6)
   const [autoPause, setAutoPause] = useState(true)
   const [view, setView] = useState('2d')
   const [sel, setSel] = useState(null) // {kind, id}
-  const [layers, setLayers] = useState({ crumbs: true, ranges: false, routes: true, meteo: true, links: true })
+  const [layers, setLayers] = useState({ crumbs: true, ranges: false, routes: true, meteo: true, links: true, areas: true, stations: true })
   const [showLayers, setShowLayers] = useState(false)
   const [focusReq, setFocusReq] = useState(null)
   const hourRef = useRef(0)
@@ -129,6 +132,8 @@ export default function LiveSim() {
                   <label><input type="checkbox" checked={layers.meteo} onChange={(e) => setLayers({ ...layers, meteo: e.target.checked })} /> Meteoroloji (direk ölçümleri)</label>
                   <label><input type="checkbox" checked={layers.links} onChange={(e) => setLayers({ ...layers, links: e.target.checked })} /> Gemi–direk bağlantıları</label>
                   <label><input type="checkbox" checked={layers.ranges} onChange={(e) => setLayers({ ...layers, ranges: e.target.checked })} /> Direk menzilleri ({MODULE_RANGE_KM} km)</label>
+                  <label><input type="checkbox" checked={layers.areas} onChange={(e) => setLayers({ ...layers, areas: e.target.checked })} /> Koruma alanları (ASPA / ASMA)</label>
+                  <label><input type="checkbox" checked={layers.stations} onChange={(e) => setLayers({ ...layers, stations: e.target.checked })} /> Bilim istasyonları (COMNAP)</label>
                 </div>
               )}
             </div>
@@ -149,7 +154,7 @@ export default function LiveSim() {
           <Detail sim={sim} sel={sel} hour={hour} frame={frame} hw={hw} onClose={() => setSel(null)} onSelect={select}
             onFocus={(xy) => setFocusReq({ xy, at: Date.now() })} />
         ) : (
-          <Overview sim={sim} hour={hour} frame={frame} pins={livePins} onSelect={select} />
+          <Overview sim={sim} hour={hour} frame={frame} pins={livePins} onSelect={select} ais={ais} setAis={setAis} />
         )}
       </aside>
     </main>
@@ -164,6 +169,9 @@ function Legend() {
       ))}
       <span><i className="lg-ship" />Gemi</span>
       <span><i className="lg-mod" />Kıyı direği</span>
+      <span><i className="lg-stn" />İstasyon</span>
+      <span><i className="lg-aspa" />ASPA</span>
+      <span><i className="lg-asma" />ASMA</span>
     </div>
   )
 }
@@ -207,7 +215,53 @@ function Controls({ sim, hour, setHour, playing, setPlaying, speed, setSpeed, au
   )
 }
 
-function Overview({ sim, hour, frame, pins, onSelect }) {
+function AisImport({ ais, setAis }) {
+  const [busy, setBusy] = useState(false)
+  const load = (text, file) => {
+    try {
+      const r = parseAisCsv(text)
+      setAis({ ships: r.ships, warnings: r.warnings, error: null, file })
+    } catch (e) { setAis({ ships: [], warnings: [], error: e.message, file }) }
+  }
+  const sample = async () => {
+    setBusy(true)
+    try { load(await (await fetch(import.meta.env.BASE_URL + 'ornek_ais_izi.csv')).text(), 'ornek_ais_izi.csv (sentetik örnek)') }
+    finally { setBusy(false) }
+  }
+  return (
+    <div className="ais-box">
+      <h3>AIS izi oynat</h3>
+      <p className="hint">MarineTraffic ya da NOAA biçiminde bir CSV yükleyin (MMSI, LAT, LON, SPEED, COURSE, TIMESTAMP). Gemi kayıtlı izini izler; direkler ve koruma alanı kontrolü ona da uygulanır.</p>
+      <div className="ais-actions">
+        <label className="btn-ghost ais-file">CSV seç
+          <input type="file" accept=".csv,text/csv" onChange={async (e) => { const f = e.target.files?.[0]; if (f) load(await f.text(), f.name); e.target.value = '' }} />
+        </label>
+        <button className="btn-ghost" onClick={sample} disabled={busy}>Örnek izi yükle</button>
+        {ais.ships.length > 0 && <button className="btn-ghost" onClick={() => setAis({ ships: [], warnings: [], error: null, file: null })}>Kaldır</button>}
+      </div>
+      {ais.error && <p className="ais-err">{ais.file}: {ais.error}</p>}
+      {ais.ships.length > 0 && <p className="ais-ok">{ais.file}: {ais.ships.length} gemi, {ais.ships.reduce((n, s) => n + s.track.length, 0)} kayıt yüklendi.</p>}
+      {ais.warnings.map((w) => <p key={w} className="hint">{w}</p>)}
+    </div>
+  )
+}
+
+function Sources() {
+  return (
+    <details className="src-box">
+      <summary>Veri kaynakları</summary>
+      <ul>
+        <li><b>Bilim istasyonları:</b> {STATION_SOURCE}. Haritadaki 44 açık tesisin adı, ülkesi, dönemi ve konumu bu veri setinden.</li>
+        <li><b>Koruma alanları:</b> Antarktika Antlaşması ASPA/ASMA yönetim planlarındaki merkez koordinatları. Sınırlar daire/kutu olarak yaklaşık çizildi; ASPA 152 ve 153, 2024'te ASPA 182 olarak birleştirildi.</li>
+        <li><b>Kıyı çizgisi:</b> Natural Earth 10 m.</li>
+        <li><b>AIS:</b> Gemi alanları ITU-R M.1371 A sınıfı mesaj içeriğine göre (MMSI, SOG, COG, seyir durumu). Senaryo gemileri ve MMSI'leri kurgusaldır; gerçek iz CSV ile yüklenebilir.</li>
+        <li><b>Hava/deniz ölçümleri:</b> senaryo için üretilmiş örnek değerler.</li>
+      </ul>
+    </details>
+  )
+}
+
+function Overview({ sim, hour, frame, pins, onSelect, ais, setAis }) {
   const recent = sim.pins.filter((p) => p.t <= hour).slice(-4).reverse()
   return (
     <div className="ov">
@@ -241,7 +295,9 @@ function Overview({ sim, hour, frame, pins, onSelect }) {
           )
         })}
       </ul>
-      <p className="hint">{pins.length} aktif işaret · {sim.modules.length} kıyı direği (en az 50 km arayla)</p>
+      <p className="hint">{pins.length} aktif işaret · {sim.modules.length} kıyı direği (en az 50 km arayla; {sim.modules.filter((m) => m.host).length} tanesi mevcut bilim istasyonlarında)</p>
+      <AisImport ais={ais} setAis={setAis} />
+      <Sources />
     </div>
   )
 }
@@ -249,6 +305,8 @@ function Overview({ sim, hour, frame, pins, onSelect }) {
 function Detail({ sim, sel, hour, frame, hw, onClose, onSelect, onFocus }) {
   if (sel.kind === 'pin') return <PinDetail pin={sim.pins.find((p) => p.id === sel.id)} sim={sim} hour={hour} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
   if (sel.kind === 'ship') return <ShipDetail sim={sim} id={sel.id} hour={hour} frame={frame} hw={hw} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
+  if (sel.kind === 'station') return <StationDetail sim={sim} id={sel.id} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
+  if (sel.kind === 'area') return <AreaDetail sim={sim} id={sel.id} hour={hour} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
   if (sel.kind === 'module') return <ModuleDetail sim={sim} id={sel.id} frame={frame} hour={hour} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
   return null
 }
@@ -283,6 +341,7 @@ function PinDetail({ pin, sim, hour, onClose, onSelect, onFocus }) {
       {pin.hw && <HwBlock hw={pin.hw} />}
       {pin.sensor && <p className="dt-effect">Bu uyarı bir kıyı direğinin ölçümünden otomatik üretildi (eşik aşıldı).</p>}
       {pin.advice && <div className="dt-advice" style={{ borderColor: c.color }}><b>Öneri</b>{pin.advice}</div>}
+      {pin.area && <p className="dt-effect">Koruma alanı: <button className="link" onClick={() => onSelect({ kind: 'area', id: pin.area })}>alan bilgisi ve kurallar</button></p>}
       {pin.effect && <p className="dt-effect">Uyarıyı alan gemiler {pin.effect.radiusKm} km içinde hızı {pin.effect.slowKn} knot'a düşürüyor.</p>}
 
       <h3>Kimlere ulaştı? <span className="dt-count">{reached.length}/{pin.deliveries.length}</span></h3>
@@ -400,6 +459,17 @@ function ShipDetail({ sim, id, hour, frame, hw, onClose, onSelect, onFocus }) {
         <div><b>{f.kn ? `${f.kn} knot` : '—'}</b><span>Hız</span></div>
         <div className={`shore-${lvl}`}><b>{mod ? fmtKm(f.shoreKm) : '—'}</b><span>Karaya mesafe</span></div>
       </div>
+      <details className="ais-msg">
+        <summary>AIS yayını {s.imported ? '(içe aktarılan iz)' : '(kurgusal MMSI)'}</summary>
+        <dl>
+          <dt>MMSI</dt><dd>{s.mmsi}{s.flag && s.flag !== '—' ? ` · ${s.flag} bayraklı` : ''}</dd>
+          <dt>Seyir durumu</dt><dd>{NAV_STATUS[f.status]}</dd>
+          <dt>SOG / COG</dt><dd>{(f.kn || 0).toFixed(1).replace('.', ',')} knot · {Math.round(f.cog ?? 0)}°</dd>
+          <dt>Konum</dt><dd>{fmtLL(...toLL(f.x, f.y))}</dd>
+          <dt>Rapor aralığı</dt><dd>{aisInterval(f.status, f.kn)}</dd>
+        </dl>
+        <p className="hint">AIS yalnızca gemi kimliğini ve hareketini yayınlar. PolarPulse bunun üstüne olay işaretlerini (hava, buz, hayvan, koruma alanı) ve direk ölçümlerini ekler.</p>
+      </details>
       <p className="hint">{f.links?.length ? `${f.links.length} kıyı direğiyle bağlantıda; karaya mesafeyi ${mod?.name} ölçüyor.` : 'Şu an hiçbir kıyı direğinin menzilinde değil; uydu üzerinden bağlı.'}</p>
       <h3>Aldığı uyarılar</h3>
       {got.length === 0 && <p className="hint">Henüz yok.</p>}
@@ -443,6 +513,10 @@ function ModuleDetail({ sim, id, frame, onClose, onSelect, onFocus, hour }) {
     <div className="dt">
       <PanelHead chip="Kıyı direği" color="#2F7A57" soft="#DCEFE5" icon="📡" title={m.name}
         sub={`${fmtLL(m.lat, m.lon)} · deniz feneri gerektirmeyen düşük maliyetli istasyon`} onClose={onClose} />
+      <p className="dt-host">{m.host
+        ? <>Konum: <button className="link" onClick={() => onSelect({ kind: 'station', id: m.host.id })}>{m.host.name}</button> ({m.host.country}, {m.host.season.toLowerCase()}) yanında. Enerji, bakım ve personel istasyondan.</>
+        : <>Bağımsız direk: rotada istasyonsuz kalan boşluğu kapatıyor. Hiçbir ASPA'nın içinde değil.</>}
+        {m.areas.length > 0 && <> {m.areas.join(', ')} içinde; kurulum yönetim planına uygun yapılmalı.</>}</p>
 
       <h3>Su üstü: meteoroloji</h3>
       <div className="rd-grid">
@@ -482,6 +556,48 @@ function ModuleDetail({ sim, id, frame, onClose, onSelect, onFocus, hour }) {
         <div key={grp} className="dt-spec"><b>{grp}</b>
           <dl>{rows.map(([k, v]) => [<dt key={k}>{k}</dt>, <dd key={k + 'v'}>{v}</dd>])}</dl></div>
       ))}
+    </div>
+  )
+}
+
+function StationDetail({ sim, id, onClose, onSelect, onFocus }) {
+  const st = sim.stations.find((x) => x.id === id)
+  if (!st) return null
+  const mast = sim.modules.find((m) => m.host?.id === id)
+  return (
+    <div className="dt">
+      <PanelHead chip="Bilim istasyonu · COMNAP" color="#1F4E79" soft="#DFE9F3" icon="🏠" title={st.name} sub={`${st.country} · ${st.type} · ${st.season}`} onClose={onClose} />
+      <div className="dt-stats">
+        <div><b>{st.pop ?? '—'}</b><span>Yaz nüfusu</span></div>
+        <div><b>{st.est ?? '—'}</b><span>Kuruluş</span></div>
+        <div><b>{fmtLL(st.lat, st.lon)}</b><span>Konum</span></div>
+      </div>
+      {mast
+        ? <p className="hint">Bu istasyonun yanında bir PolarPulse direği var: <button className="link" onClick={() => onSelect({ kind: 'module', id: mast.id })}>{mast.name}</button>. Direk enerjiyi ve bakımı istasyondan alır.</p>
+        : <p className="hint">Bu istasyonda direk yok: rotaya {'>'} 25 km uzak ya da 50 km içinde başka bir direk var.</p>}
+      <div className="dt-actions"><button className="primary" onClick={() => onFocus(st.xy)}>Haritada göster</button></div>
+    </div>
+  )
+}
+
+function AreaDetail({ sim, id, hour, onClose, onSelect, onFocus }) {
+  const a = sim.areas.find((x) => x.id === id)
+  if (!a) return null
+  const rule = RULES[a.kind]
+  const pins = sim.pins.filter((p) => p.area === id && p.t <= hour)
+  return (
+    <div className="dt">
+      <PanelHead chip={`${a.kind} · ${rule.label}`} color={rule.color} soft="#F3E6EF" icon={a.kind === 'ASPA' ? '⛔' : '🛡️'} title={`${a.code} ${a.name}`}
+        sub={a.marine ? 'Deniz alanı içeriyor' : 'Kara alanı'} onClose={onClose} />
+      <p>{a.why}</p>
+      <p className="dt-rule"><b>Kural:</b> {rule.entry}</p>
+      {a.note && <p className="hint">Not: {a.note}.</p>}
+      <p className="hint">Haritadaki sınır yaklaşıktır. Kesin sınır için Antarktika Antlaşması Sekreteryası'ndaki yönetim planına bakılmalı.</p>
+      {pins.length > 0 && <><h3>Bu alan için verilen uyarılar</h3>
+        <ul className="ov-list">{pins.map((p) => (
+          <li key={p.id}><button onClick={() => onSelect({ kind: 'pin', id: p.id })}><span className="ov-ic" style={{ background: CATEGORIES.rule.soft }}>{p.icon}</span><span><b>{p.title}</b><em>{clock(p.t)}</em></span></button></li>
+        ))}</ul></>}
+      <div className="dt-actions"><button className="primary" onClick={() => onFocus(a.xy)}>Haritada göster</button></div>
     </div>
   )
 }

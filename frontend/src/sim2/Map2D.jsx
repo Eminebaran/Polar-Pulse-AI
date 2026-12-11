@@ -30,6 +30,7 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
   const [cam, setCam] = useState(null)
   const anim = useRef(null)
   const drag = useRef(null)
+  const moved = useRef(false)
   useEffect(() => { if (!cam && w > 100) setCam(fit(VIEWS.corridor, w, h)) }, [w, h, cam])
 
   const flyTo = (target) => {
@@ -60,10 +61,11 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
     const wx = (mx - w / 2) / cam.k + cam.cx, wy = cam.cy - (my - h / 2) / cam.k
     setCam({ k, cx: wx - (mx - w / 2) / k, cy: wy + (my - h / 2) / k })
   }
-  const onDown = (e) => { drag.current = { x: e.clientX, y: e.clientY, cam }; e.currentTarget.setPointerCapture(e.pointerId) }
+  const onDown = (e) => { drag.current = { x: e.clientX, y: e.clientY, cam }; moved.current = false; e.currentTarget.setPointerCapture(e.pointerId) }
   const onMove = (e) => {
     if (!drag.current) return
     const d = drag.current
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) moved.current = true
     setCam({ ...d.cam, cx: d.cam.cx - (e.clientX - d.x) / d.cam.k, cy: d.cam.cy + (e.clientY - d.y) / d.cam.k })
   }
   const onUp = () => { drag.current = null }
@@ -79,10 +81,40 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
         <g transform={gT}>
           <path d={COAST_D} className="m2-land" />
           {layers.routes && routesD.map((d, i) => <path key={i} d={d} className="m2-route" />)}
+          {layers.areas && sim.areas.map((a) => {
+            const on = sel?.kind === 'area' && sel.id === a.id
+            const cls = `m2-area ${a.kind.toLowerCase()} ${on ? 'sel' : ''}`
+            const click = () => { if (!moved.current) onSelect({ kind: 'area', id: a.id }) }
+            const r = Math.max(a.rKm ?? 0, 0.5 / Math.max(0.5, cam.k) * 8) // çok küçük alanlar da görünsün
+            return a.poly
+              ? <path key={a.id} d={'M' + a.poly.map((q) => `${q[0]},${-q[1]}`).join('L') + 'Z'} className={cls} onClick={click}><title>{a.code} {a.name}</title></path>
+              : <circle key={a.id} cx={a.xy[0]} cy={-a.xy[1]} r={r} className={cls} onClick={click}><title>{a.code} {a.name}</title></circle>
+          })}
           {layers.ranges && sim.modules.map((m) => <circle key={m.id} cx={m.xy[0]} cy={-m.xy[1]} r={MODULE_RANGE_KM} className="m2-range" />)}
         </g>
 
         {crumbs.map((c, i) => { const [x, y] = S([c.x, c.y]); return <circle key={i} cx={x} cy={y} r={2.6} fill={shoreColor(c.d)} className="m2-crumb" /> })}
+
+        {layers.areas && sim.areas.map((a) => {
+          if (!(a.alert || cam.k >= 7)) return null
+          const [x, y] = S(a.poly ? a.xy : [a.xy[0], a.xy[1] + (a.rKm ?? 0)])
+          return <text key={'al' + a.id} x={x} y={y - 4} className={`m2-area-label ${a.kind.toLowerCase()}`} textAnchor="middle">{a.code}</text>
+        })}
+
+        {layers.stations && sim.stations.map((st) => {
+          const host = sim.modules.some((m) => m.host?.id === st.id)
+          const [x, y] = S(st.xy)
+          const on = sel?.kind === 'station' && sel.id === st.id
+          return (
+            <g key={st.id} transform={`translate(${x},${y})`} className={`m2-stn ${host ? 'host' : ''} ${on ? 'sel' : ''}`}
+              onPointerDown={(e) => e.stopPropagation()} onClick={() => onSelect({ kind: 'station', id: st.id })}>
+              <title>{st.name} ({st.country})</title>
+              <rect x="-7" y="-7" width="14" height="14" className="m2-stn-hit" />
+              <path d="M-4,4 L-4,-1 L0,-4.5 L4,-1 L4,4 Z" />
+              {(cam.k >= 9 || (on && cam.k >= 2)) && <text x="7" y="-5" className="m2-stn-label">{st.name.replace(/ Antarctic (Base|Station)$/, '')}</text>}
+            </g>
+          )
+        })}
 
         {PLACES.map((p) => {
           const [x, y] = S(toXY(p.lat, p.lon))

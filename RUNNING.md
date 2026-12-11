@@ -92,3 +92,17 @@ Ağ istatistikleri (eski rastgele simülasyon motoru, yalnız analiz için): `fr
 - ERA5'in tepe dalga yüksekliği şamandıra ölçümünün (Hs 14.9 m) altında kalabilir — kaba çözünürlük.
 - Risk katsayıları başlangıç varsayımıdır; train_model.py ile veri tabanlı kalibrasyon yapılır.
 - SAM/AO etkisi büyük ölçekli öncül sinyaldir, tek başına nedensellik iddiası değildir.
+
+
+## Gerçek veri katmanları (canlı harita)
+
+| Katman | Kaynak | Not |
+|---|---|---|
+| Bilim istasyonları | COMNAP Antarctic Facilities, `github.com/PolarGeospatialCenter/comnap-antarctic-facilities` | `python3 frontend/scripts/extract_comnap.py <csv>` → `frontend/src/sim2/comnap.json` (44 açık tesis) |
+| ASPA / ASMA | Antarktika Antlaşması yönetim planlarındaki merkez koordinatları | `frontend/src/sim2/refs.js`. Sınırlar daire/kutu ile **yaklaşık**; ASPA 152+153 → ASPA 182 (2024) |
+| AIS | ITU-R M.1371 A sınıfı alanları (MMSI, SOG, COG, seyir durumu) | Senaryo gemilerinin MMSI'leri kurgusal |
+| AIS izi | Kullanıcının yüklediği CSV | MarineTraffic (`MMSI,SHIPNAME,LAT,LON,SPEED,COURSE,TIMESTAMP`, hız knot×10 da olur) ve NOAA (`MMSI,BaseDateTime,LAT,LON,SOG,COG,VesselName`) biçimleri |
+
+- Direkler önce rotaya 25 km'den yakın COMNAP istasyonlarına kurulur (enerji, bakım ve personel hazır), boşluklar bağımsız direklerle doldurulur. Hiçbir direk ASPA içine konmaz.
+- Gemi ASPA'ya (deniz alanı) ya da Deception / Palmer ASMA'sına girince o gemiye "Koruma alanı" bildirimi düşer.
+- `frontend/public/ornek_ais_izi.csv` **sentetiktir** (gerçek gemi verisi değil). `node frontend/scripts/make_sample_ais.mjs` ile üretilir; özelliği denemek içindir. Gerçek iz MarineTraffic hesabından CSV olarak alınıp "CSV seç" ile yüklenebilir.

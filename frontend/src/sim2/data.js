@@ -5,6 +5,7 @@ export const CATEGORIES = {
   weather: { label: 'Hava', color: '#2F6FB3', soft: '#DCE8F5' },
   danger: { label: 'Tehlike', color: '#D2491F', soft: '#F8E1D8' },
   animal: { label: 'Hayvan', color: '#2F7A57', soft: '#DCEFE5' },
+  rule: { label: 'Koruma alanı', color: '#8A3D8F', soft: '#F1E2F1' },
 }
 
 export const PLACES = [
@@ -19,11 +20,9 @@ export const PLACES = [
   { name: 'Petermann Adası', lat: -65.17, lon: -64.15 },
   { name: 'Trinity Adası', lat: -63.78, lon: -60.75 },
   { name: 'Melchior Adaları', lat: -64.32, lon: -62.97 },
-  { name: 'Vernadsky İstasyonu', lat: -65.245, lon: -64.257 },
   { name: 'Biscoe Adaları', lat: -65.85, lon: -66.1 },
   { name: 'Adelaide Adası', lat: -67.25, lon: -68.7 },
-  { name: 'Rothera İstasyonu', lat: -67.57, lon: -68.13 },
-  { name: 'Horseshoe Adası (Türk Bilim Üssü)', lat: -67.82, lon: -67.28 },
+  { name: 'Horseshoe Adası', lat: -67.82, lon: -67.28 },
 ]
 
 /**
@@ -47,23 +46,23 @@ export const MAST_SPEC = {
   ],
 }
 
-// Gemiler: durak listesi (lat, lon, bekleme saati, yaklaşma mesafesi km).
+// Gemiler: durak listesi (MMSI numaraları kurgusaldır; ilk 3 hane bayrak ülkesinin MID kodu) (lat, lon, bekleme saati, yaklaşma mesafesi km).
 // Gerçek deniz rotası scripts/build_routes.mjs ile kıyıdan en az 1 km uzakta kalacak şekilde hesaplanır.
 export const SHIPS = [
   {
-    id: 'aurora', name: 'Aurora Sky', kind: 'Kruvaziyer', people: '180 yolcu', kn: 12, start: 0,
+    id: 'aurora', name: 'Aurora Sky', mmsi: '311000101', flag: 'Bahamalar', kind: 'Kruvaziyer', people: '180 yolcu', kn: 12, start: 0,
     stops: [[-61.35, -60.4], [-62.57, -59.86, 1.5], [-63.08, -60.45], [-64.0, -61.75], [-64.67, -62.6, 2], [-64.82, -63.47, 1.5], [-65.16, -64.12]],
   },
   {
-    id: 'albatros', name: 'Ocean Albatros', kind: 'Kruvaziyer', people: '120 yolcu', kn: 12, start: 2.5,
+    id: 'albatros', name: 'Ocean Albatros', mmsi: '256000102', flag: 'Malta', kind: 'Kruvaziyer', people: '120 yolcu', kn: 12, start: 2.5,
     stops: [[-62.2, -58.5], [-62.99, -60.56, 1, 0.3], [-63.6, -61.2], [-64.0, -61.75], [-64.87, -62.87]],
   },
   {
-    id: 'petrel', name: 'Ice Petrel', kind: 'Keşif gemisi', people: '60 yolcu', kn: 10, start: 0,
+    id: 'petrel', name: 'Ice Petrel', mmsi: '257000103', flag: 'Norveç', kind: 'Keşif gemisi', people: '60 yolcu', kn: 10, start: 0,
     stops: [[-65.16, -64.12], [-64.82, -63.47], [-64.0, -61.75], [-63.08, -60.45], [-61.4, -60.6]],
   },
   {
-    id: 'horseshoe', name: 'Horseshoe Seferi', kind: 'Türk araştırma gemisi', people: '35 bilim insanı', kn: 14, start: 0,
+    id: 'horseshoe', name: 'Horseshoe Seferi', mmsi: '271000104', flag: 'Türkiye', kind: 'Türk araştırma gemisi', people: '35 bilim insanı', kn: 14, start: 0,
     stops: [[-63.15, -61.35], [-64.0, -61.75], [-64.82, -63.47], [-67.82, -67.28]],
   },
 ]

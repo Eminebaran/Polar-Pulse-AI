@@ -4,6 +4,7 @@ import routes from './routes.json' with { type: 'json' }
 import { EVENTS, MAST_SPACING_KM, MODULE_RANGE_KM, PLACES, SAFE_KM, SHIPS, SIM_HOURS } from './data.js'
 import { meteo, ocean, THRESH } from './met.js'
 import { LAT0, LON0, toLL, toXY } from './proj.js'
+import { PROTECTED, RULES, STATIONS, inArea } from './refs.js'
 
 export { LAT0, LON0, toXY, toLL }
 
@@ -80,9 +81,12 @@ export function placeEvent(ev) {
 export const KN = 1.852
 export const DTH = 1 / 60 // saat
 
-// Kıyı direkleri: rotalar boyunca, kıyının rotaya 15 km'den yakın olduğu yerlerde,
-// birbirinden en az MAST_SPACING_KM uzakta, kıyı çizgisi üzerine otomatik yerleşir.
-function placeMasts() {
+// Kıyı direkleri. Önce rotaya yakın mevcut COMNAP istasyonları seçilir (enerji, personel, bakım hazır),
+// kalan boşluklar istasyonsuz kıyı noktalarıyla doldurulur. Hepsi birbirinden en az MAST_SPACING_KM uzakta
+// ve hiçbir ASPA'nın (özel korunan alan) içinde değildir.
+const STATION_REACH_KM = 25
+const TR_NAMES = { 'Turkish Scientific Research Camp': 'Türk Bilim Kampı' }
+function routeSamples() {
   const samples = []
   for (const id of Object.keys(routes)) {
     const r = routes[id].map(([lat, lon]) => toXY(lat, lon))
@@ -91,26 +95,49 @@ function placeMasts() {
       for (let k = 0; k <= n; k++) samples.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n])
     }
   }
+  return samples
+}
+const inAspa = (p) => PROTECTED.some((a) => a.kind === 'ASPA' && inArea(a, p, 0.3))
+function placeMasts() {
+  const samples = routeSamples()
+  const toRoute = (p) => samples.reduce((m, q) => Math.min(m, dist(p, q)), Infinity)
   const out = []
+  const farEnough = (xy) => !out.some((m) => dist(m.xy, xy) < MAST_SPACING_KM)
+  // 1) İstasyon direkleri: rotaya yakın olan önce; yıl boyu açık istasyonlar küçük bir öncelik alır
+  const cands = STATIONS.filter((s) => s.type !== 'Sığınak')
+    .map((s) => ({ s, d: toRoute(s.xy) }))
+    .filter((c) => c.d <= STATION_REACH_KM)
+    .sort((a, b) => (a.d - (a.s.yearRound ? 5 : 0)) - (b.d - (b.s.yearRound ? 5 : 0)))
+  for (const { s } of cands) {
+    const sh = nearestShore(s.xy, 10)
+    const xy = sh.km < 3 ? sh.at : s.xy // istasyon kıyıdaysa direk kıyı çizgisine, iskele yanına
+    if (inAspa(xy) || !farEnough(xy)) continue
+    out.push({ xy, host: s })
+  }
+  // 2) Boşluk dolduran bağımsız direkler
   for (const p of samples) {
     const ns = nearestShore(p, 20)
-    if (!(ns.km <= 15)) continue
-    if (out.some((m) => Math.hypot(m.xy[0] - ns.at[0], m.xy[1] - ns.at[1]) < MAST_SPACING_KM)) continue
-    out.push({ xy: ns.at })
+    if (!(ns.km <= 15) || inAspa(ns.at) || !farEnough(ns.at)) continue
+    out.push({ xy: ns.at, host: null })
   }
   const used = new Map()
   return out.map((m, i) => {
-    let best = null
-    for (const pl of PLACES) {
-      const q = toXY(pl.lat, pl.lon), d = Math.hypot(q[0] - m.xy[0], q[1] - m.xy[1])
-      if (d < 35 && (!best || d < best.d)) best = { d, name: pl.name }
+    let name
+    if (m.host) name = (TR_NAMES[m.host.name] ?? m.host.name).replace(/ (Antarctic )?(Base|Station|Antarctic Station)$/i, '') + ' direği'
+    else {
+      let best = null
+      for (const pl of PLACES) {
+        const q = toXY(pl.lat, pl.lon), d = Math.hypot(q[0] - m.xy[0], q[1] - m.xy[1])
+        if (d < 35 && (!best || d < best.d)) best = { d, name: pl.name }
+      }
+      name = best ? best.name.replace(/ \(.*\)$/, '') + ' direği' : `Kıyı direği ${i + 1}`
     }
-    let name = best ? best.name.replace(/ \(.*\)$/, '') + ' direği' : `Kıyı direği ${i + 1}`
     const n = (used.get(name) || 0) + 1
     used.set(name, n)
     if (n > 1) name += ` ${n}`
     const [lat, lon] = toLL(m.xy[0], m.xy[1])
-    return { id: `d${i + 1}`, name, xy: m.xy, lat, lon }
+    const areas = PROTECTED.filter((a) => inArea(a, m.xy)).map((a) => a.code)
+    return { id: `d${i + 1}`, name, xy: m.xy, lat, lon, host: m.host, areas }
   })
 }
 const modules = placeMasts()
@@ -123,7 +150,7 @@ const moduleNear = (p) => {
 }
 
 function prepShip(s) {
-  const pts = (routes[s.id] || []).map(([lat, lon, dwell]) => ({ xy: toXY(lat, lon), dwell: dwell || 0 }))
+  const pts = s.track ? s.track.map((q) => ({ xy: q.xy, dwell: 0 })) : (routes[s.id] || []).map(([lat, lon, dwell]) => ({ xy: toXY(lat, lon), dwell: dwell || 0 }))
   const cum = [0]
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + dist(pts[i - 1].xy, pts[i].xy))
   return { ...s, pts, cum, length: cum[cum.length - 1] }
@@ -141,11 +168,34 @@ function posAt(sh, s) {
   return { xy: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], hdg: Math.atan2(b[0] - a[0], b[1] - a[1]), seg: i - 1 }
 }
 
+/** AIS izi: zamana göre konum (doğrusal ara değerleme). */
+function trackAt(sh, t) {
+  const tr = sh.track
+  if (t <= tr[0].t) return { ...tr[0], hdg: (tr[0].cog * Math.PI) / 180, phase: 'before' }
+  if (t >= tr[tr.length - 1].t) { const q = tr[tr.length - 1]; return { ...q, hdg: (q.cog * Math.PI) / 180, phase: 'after' } }
+  let i = 1
+  while (tr[i].t < t) i++
+  const a = tr[i - 1], b = tr[i], f = (t - a.t) / (b.t - a.t || 1)
+  const xy = [a.xy[0] + (b.xy[0] - a.xy[0]) * f, a.xy[1] + (b.xy[1] - a.xy[1]) * f]
+  const moved = Math.hypot(b.xy[0] - a.xy[0], b.xy[1] - a.xy[1]) > 0.05
+  const hdg = moved ? Math.atan2(b.xy[0] - a.xy[0], b.xy[1] - a.xy[1]) : (a.cog * Math.PI) / 180
+  return { xy, sog: a.sog + (b.sog - a.sog) * f, hdg, phase: 'on' }
+}
+/** AIS raporlama aralığı (ITU-R M.1371, A sınıfı, rota değiştirmeyen gemi). */
+export function aisInterval(status, kn) {
+  if (status === 'dwell' || status === 'arrived' || status === 'waiting') return '3 dk (demirli)'
+  if (kn <= 14) return '10 sn'
+  if (kn <= 23) return '6 sn'
+  return '2 sn'
+}
+export const NAV_STATUS = { sailing: '0 · Makineyle seyirde', slow: '0 · Makineyle seyirde', dwell: '1 · Demirli', arrived: '5 · Bağlı / vardı', waiting: '5 · Limanda' }
+
 export const STATUS = { waiting: 'Henüz yola çıkmadı', sailing: 'Seyirde', slow: 'Uyarı nedeniyle yavaş', dwell: 'Ziyarette (demirli)', arrived: 'Vardı' }
 
 /** Tüm simülasyonu bir kez hesaplar; arayüz sadece zamana göre okur. */
-export function simulate(extraEvents = []) {
-  const ships = SHIPS.map(prepShip)
+export function simulate(extraEvents = [], aisShips = []) {
+  const ships = [...SHIPS, ...aisShips].map(prepShip)
+  const areaSeen = new Set()
   const steps = Math.round(SIM_HOURS / DTH)
   const nameOf = (id) => ships.find((s) => s.id === id)?.name ?? modules.find((m) => m.id === id)?.name ?? id
   const pins = []
@@ -161,7 +211,13 @@ export function simulate(extraEvents = []) {
     const byXY = byShip >= 0 ? shipPos[byShip] : modules.find((m) => m.id === ev.by)?.xy ?? xy
     const byConnected = byShip < 0 || !!moduleNear(byXY)
     const deliveries = []
-    ships.forEach((s, i) => {
+    if (ev.cat === 'rule') {
+      // Koruma alanı bildirimi yalnızca o gemiye gider: direk menzildeyse direkten, değilse gemideki yerel alan haritasından
+      const i = ships.findIndex((s) => s.id === ev.ship)
+      const m = moduleNear(shipPos[i])
+      deliveries.push({ ship: ev.ship, name: ships[i].name, via: m ? `Kıyı direği (${m.name})` : 'Gemideki yerel koruma alanı haritası (bağlantı gerekmez)', at: t })
+    }
+    else ships.forEach((s, i) => {
       if (i === byShip) return
       const p = shipPos[i]
       let via, delay
@@ -184,7 +240,7 @@ export function simulate(extraEvents = []) {
 
   for (let k = 0; k <= steps; k++) {
     const t = k * DTH
-    const cur = ships.map((sh, i) => posAt(sh, st[i].s))
+    const cur = ships.map((sh, i) => (sh.track ? trackAt(sh, t) : posAt(sh, st[i].s)))
     const shipPos = cur.map((c) => c.xy)
 
     while (pending.length && pending[0].t <= t + 1e-9) makePin(pending.shift(), t, shipPos)
@@ -227,7 +283,14 @@ export function simulate(extraEvents = []) {
       const S = st[i]
       const p = cur[i]
       let status = 'sailing', kn = sh.kn
-      if (t < sh.start) status = 'waiting'
+      let tk = null
+      if (sh.track) {
+        tk = trackAt(sh, t)
+        kn = Math.round(tk.sog * 10) / 10
+        status = tk.phase === 'before' ? 'waiting' : tk.phase === 'after' ? 'arrived' : tk.sog < 0.5 ? 'dwell' : 'sailing'
+      } else if (t < sh.start) status = 'waiting'
+      if (tk) { /* AIS izi oynatılıyor: hareket kaydedilmiş veriden gelir */ }
+      else if (t < sh.start) { /* bekliyor */ }
       else if (S.done) status = 'arrived'
       else if (S.dwellLeft > 0) { status = 'dwell'; S.dwellLeft -= DTH }
       else {
@@ -248,12 +311,30 @@ export function simulate(extraEvents = []) {
         }
         if (S.s >= sh.length) S.done = true
       }
-      const pos = posAt(sh, S.s)
+      const pos = tk ? { xy: tk.xy, hdg: tk.hdg } : posAt(sh, S.s)
       const shore = nearestShore(pos.xy)
       const mod = status !== 'waiting' ? moduleNear(pos.xy) : null
-      frame.push({ x: pos.xy[0], y: pos.xy[1], hdg: pos.hdg, status, kn: status === 'sailing' || status === 'slow' ? kn : 0,
+      const cog = ((pos.hdg * 180) / Math.PI + 360) % 360
+      frame.push({ x: pos.xy[0], y: pos.xy[1], hdg: pos.hdg, cog, status, kn: status === 'sailing' || status === 'slow' ? kn : 0,
         shoreKm: shore.km, shoreAt: shore.at, module: mod?.id ?? null,
         links: status !== 'waiting' && status !== 'arrived' ? mastsInRange(pos.xy).map((m) => m.id) : [] })
+
+      // Koruma alanına giriş / yaklaşma (gemi başına alan başına bir kez)
+      if (status === 'sailing' || status === 'slow' || status === 'dwell') {
+        for (const a of PROTECTED) {
+          if (!a.alert) continue
+          const key = sh.id + a.id
+          if (areaSeen.has(key) || !inArea(a, pos.xy, a.kind === 'ASPA' ? 0.5 : 0)) continue
+          areaSeen.add(key)
+          const ll = toLL(pos.xy[0], pos.xy[1])
+          const rule = RULES[a.kind]
+          makePin({ cat: 'rule', icon: a.kind === 'ASPA' ? '⛔' : '🛡️', title: `${a.code}: ${a.name}`, by: mod?.id ?? sh.id, ship: sh.id,
+            lat: ll[0], lon: ll[1], exact: true, auto: true, ttl: 1.5, area: a.id,
+            detail: `${sh.name} ${rule.label.toLowerCase()} sınırına geldi. ${a.why}`,
+            advice: a.kind === 'ASPA' ? `${rule.entry} Rota alanın dışından devam etmeli.` : `${rule.entry} Gemi bilgilendirildi.`,
+            effect: null }, t, ships.map((_, j) => (j === i ? pos.xy : shipPos[j])))
+        }
+      }
 
       // Modül ölçümü → kıyı mesafe haritası + karaya yakınlık uyarısı
       if (mod && status !== 'arrived') {
@@ -272,5 +353,5 @@ export function simulate(extraEvents = []) {
     frames.push(frame)
   }
   pins.sort((a, b) => a.t - b.t || a.id - b.id)
-  return { ships, frames, pins, crumbs, modules, series, steps, hours: SIM_HOURS }
+  return { ships, frames, pins, crumbs, modules, series, steps, hours: SIM_HOURS, stations: STATIONS, areas: PROTECTED }
 }
