@@ -184,11 +184,23 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
               onPointerDown={(e) => e.stopPropagation()} onClick={() => onSelect({ kind: 'pin', id: p.id })}>
               <title>{p.title}</title>
               {age < 0.4 && <circle r={8 + age * 80} className="m2-pin-pulse" style={{ stroke: c.color, opacity: 1 - age / 0.4 }} />}
+              {(p.live || p.simulated) && (
+                <circle cy="-24" r="16" className="m2-live-ring" style={{ stroke: p.simulated ? '#7D8B99' : '#E8562A' }}>
+                  <animate attributeName="r" values="16;30" dur="1.4s" repeatCount="indefinite" />
+                  <animate attributeName="opacity" values="0.9;0" dur="1.4s" repeatCount="indefinite" />
+                </circle>
+              )}
               <g transform={on ? 'scale(1.25)' : undefined}>
                 <path d="M0,0 C-5,-9 -14,-14 -14,-24 A14,14 0 1 1 14,-24 C14,-14 5,-9 0,0 Z" style={{ fill: c.color }} />
                 <circle cy="-24" r="10" fill="#fff" />
                 <text y="-19.5" textAnchor="middle" className="m2-pin-ic">{p.icon}</text>
               </g>
+              {(p.live || p.simulated) && (
+                <g transform="translate(0,-50)" className={`m2-live-tag ${p.simulated ? 'sim' : ''}`}>
+                  <rect x="-27" y="-9" width="54" height="15" rx="2" />
+                  <text textAnchor="middle" y="2.5">{p.simulated ? 'SİMÜLE' : 'CANLI'}</text>
+                </g>
+              )}
             </g>
           )
         })}

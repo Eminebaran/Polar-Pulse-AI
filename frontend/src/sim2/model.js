@@ -144,7 +144,7 @@ function posAt(sh, s) {
 export const STATUS = { waiting: 'Henüz yola çıkmadı', sailing: 'Seyirde', slow: 'Uyarı nedeniyle yavaş', dwell: 'Ziyarette (demirli)', arrived: 'Vardı' }
 
 /** Tüm simülasyonu bir kez hesaplar; arayüz sadece zamana göre okur. */
-export function simulate() {
+export function simulate(extraEvents = []) {
   const ships = SHIPS.map(prepShip)
   const steps = Math.round(SIM_HOURS / DTH)
   const nameOf = (id) => ships.find((s) => s.id === id)?.name ?? modules.find((m) => m.id === id)?.name ?? id
@@ -153,7 +153,7 @@ export function simulate() {
   const crumbs = []
   const lastProx = new Map()
   const st = ships.map((s) => ({ s: 0, dwellLeft: 0, nextWp: 1, done: false }))
-  const pending = [...EVENTS].sort((a, b) => a.t - b.t)
+  const pending = [...EVENTS, ...extraEvents].sort((a, b) => a.t - b.t)
 
   const makePin = (ev, t, shipPos) => {
     const xy = placeEvent(ev)
@@ -171,7 +171,7 @@ export function simulate() {
       else { via = 'Uydu (Iridium)'; delay = 10 / 60 }
       deliveries.push({ ship: s.id, name: s.name, via, at: t + delay })
     })
-    const pin = { id: pins.length, ...ev, t, xy, byName: nameOf(ev.by), byKind: byShip >= 0 ? 'ship' : 'module', deliveries }
+    const pin = { id: pins.length, ...ev, t: ev.live || ev.simulated ? ev.t : t, xy, byName: nameOf(ev.by), byKind: byShip >= 0 ? 'ship' : 'module', deliveries }
     pins.push(pin)
     return pin
   }

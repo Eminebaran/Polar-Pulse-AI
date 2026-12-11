@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { CATEGORIES, MAST_SPEC, MODULE_RANGE_KM, PLACES, SAFE_KM } from './data.js'
 import { STATUS, simulate, toLL, toXY } from './model.js'
 import Map2D from './Map2D.jsx'
+import { useHardwareMarks } from './hardware/useHardwareMarks.js'
+import { HW_TYPES, NODE_SHIP } from './hardware/types.js'
 
 const Scene3D = lazy(() => import('./Scene3D.jsx'))
 
@@ -34,7 +36,9 @@ export function nearestPlace(xy) {
 }
 
 export default function LiveSim() {
-  const sim = useMemo(() => simulate(), [])
+  const ctxRef = useRef({})
+  const hw = useHardwareMarks(ctxRef)
+  const sim = useMemo(() => simulate(hw.liveEvents), [hw.liveEvents])
   const [hour, setHour] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(6)
@@ -51,6 +55,15 @@ export default function LiveSim() {
   const frameIdx = Math.min(sim.frames.length - 1, Math.max(0, Math.floor(hour * 60)))
   const frame = sim.frames[frameIdx]
   const livePins = sim.pins.filter((p) => p.t <= hour && hour < p.t + p.ttl)
+  ctxRef.current = { sim, hour, frame, selectedShip: sel?.kind === 'ship' ? sel.id : null }
+
+  // Yeni canlı/simüle işaret gelince onu seç
+  const nLive = hw.liveEvents.length
+  useEffect(() => {
+    if (!nLive) return
+    const last = [...sim.pins].reverse().find((p) => p.live || p.simulated)
+    if (last) { setSel({ kind: 'pin', id: last.id }); setFocusReq({ xy: last.xy, at: Date.now() }) }
+  }, [nLive]) // eslint-disable-line
 
   // Oynatma döngüsü
   useEffect(() => {
@@ -123,6 +136,8 @@ export default function LiveSim() {
         </div>
 
         <Legend />
+        <HardwareBox hw={hw} />
+        <Toasts toasts={hw.toasts} />
 
         <Controls sim={sim} hour={hour} setHour={(h) => { setHour(h); }} playing={playing} setPlaying={setPlaying}
           speed={speed} setSpeed={setSpeed} autoPause={autoPause} setAutoPause={setAutoPause}
@@ -131,7 +146,7 @@ export default function LiveSim() {
 
       <aside className="live-panel">
         {sel ? (
-          <Detail sim={sim} sel={sel} hour={hour} frame={frame} onClose={() => setSel(null)} onSelect={select}
+          <Detail sim={sim} sel={sel} hour={hour} frame={frame} hw={hw} onClose={() => setSel(null)} onSelect={select}
             onFocus={(xy) => setFocusReq({ xy, at: Date.now() })} />
         ) : (
           <Overview sim={sim} hour={hour} frame={frame} pins={livePins} onSelect={select} />
@@ -231,9 +246,9 @@ function Overview({ sim, hour, frame, pins, onSelect }) {
   )
 }
 
-function Detail({ sim, sel, hour, frame, onClose, onSelect, onFocus }) {
+function Detail({ sim, sel, hour, frame, hw, onClose, onSelect, onFocus }) {
   if (sel.kind === 'pin') return <PinDetail pin={sim.pins.find((p) => p.id === sel.id)} sim={sim} hour={hour} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
-  if (sel.kind === 'ship') return <ShipDetail sim={sim} id={sel.id} hour={hour} frame={frame} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
+  if (sel.kind === 'ship') return <ShipDetail sim={sim} id={sel.id} hour={hour} frame={frame} hw={hw} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
   if (sel.kind === 'module') return <ModuleDetail sim={sim} id={sel.id} frame={frame} hour={hour} onClose={onClose} onSelect={onSelect} onFocus={onFocus} />
   return null
 }
@@ -261,7 +276,11 @@ function PinDetail({ pin, sim, hour, onClose, onSelect, onFocus }) {
     <div className="dt">
       <PanelHead chip={c.label} color={c.color} soft={c.soft} icon={pin.icon} title={pin.title}
         sub={`${clock(pin.t)} · ${place.d < 15 ? place.name + ' yakını' : fmtLL(ll[0], ll[1])}`} onClose={onClose} />
+      {(pin.live || pin.simulated) && (
+        <p className={`live-badge ${pin.simulated ? 'sim' : ''}`}>{pin.simulated ? 'SİMÜLE · donanım yok' : 'CANLI · donanım'}</p>
+      )}
       <p className="dt-text">{pin.detail}</p>
+      {pin.hw && <HwBlock hw={pin.hw} />}
       {pin.sensor && <p className="dt-effect">Bu uyarı bir kıyı direğinin ölçümünden otomatik üretildi (eşik aşıldı).</p>}
       {pin.advice && <div className="dt-advice" style={{ borderColor: c.color }}><b>Öneri</b>{pin.advice}</div>}
       {pin.effect && <p className="dt-effect">Uyarıyı alan gemiler {pin.effect.radiusKm} km içinde hızı {pin.effect.slowKn} knot'a düşürüyor.</p>}
@@ -292,7 +311,92 @@ function PinDetail({ pin, sim, hour, onClose, onSelect, onFocus }) {
   )
 }
 
-function ShipDetail({ sim, id, hour, frame, onClose, onSelect, onFocus }) {
+function DropMark({ hw, shipId }) {
+  const node = hw.status?.node
+  const viaHw = hw.connected
+  return (
+    <div className="drop-mark">
+      <h3>İşaret bırak</h3>
+      <div className="drop-grid">
+        {Object.entries(HW_TYPES).map(([t, x]) => (
+          <button key={t} onClick={() => (viaHw ? hw.sendType(Number(t)) : hw.simulate(Number(t), shipId))} title={x.label}>
+            <span aria-hidden="true">{x.icon}</span>{x.label}
+          </button>
+        ))}
+      </div>
+      <p className="hint">{viaHw
+        ? `Bağlı kart${node ? ` (${node})` : ''} üzerinden gerçek radyoyla gönderilir; işaret ${node && NODE_SHIP[node] ? sim_name(node) : 'kartın temsil ettiği gemi'} konumunda belirir.`
+        : 'Donanım bağlı değil: bu gemiden SİMÜLE işaret üretilir.'}</p>
+    </div>
+  )
+}
+const sim_name = (node) => ({ A: 'Ice Petrel', B: 'Horseshoe Seferi' })[node]
+
+function HwBlock({ hw }) {
+  const gps = hw.fix && !hw.demo ? 'FIX' : hw.demo ? 'DEMO (sabit konum)' : 'NO FIX (son bilinen konum)'
+  return (
+    <div className="hw-block">
+      <b>Donanım konumu (gerçek, Türkiye)</b>
+      <dl>
+        <dt>Düğüm</dt><dd>{hw.src}{hw.dir === 'rx' ? ` → alan kart ${hw.node}` : ' (bağlı kart gönderdi)'} · sıra #{hw.seq}</dd>
+        <dt>GPS</dt><dd>{gps}</dd>
+        <dt>Koordinat</dt><dd>{Number.isFinite(hw.lat) ? `${hw.lat.toFixed(5)}, ${hw.lon.toFixed(5)}` : '—'}</dd>
+        <dt>RSSI</dt><dd>{hw.dir === 'rx' && hw.rssi ? `${hw.rssi} dBm` : '— (gönderen kart)'}</dd>
+        {hw.gps_t ? <><dt>GPS zamanı</dt><dd>{new Date(hw.gps_t * 1000).toLocaleString('tr-TR')}</dd></> : null}
+      </dl>
+      <p className="hint">{hw.mode === 'offset'
+        ? 'Haritadaki konum: gemi konumu + gerçek GPS yer değiştirmesi (ölçekli).'
+        : 'Haritadaki konum simülasyon gemisine eşlendi ("gemiye bağla" modu). Kartlar arası ESP-NOW menzili birkaç yüz metredir; bu küçük ölçekli bir kanıttır, tasarımdaki ~30 km VHF menzili değildir.'}</p>
+    </div>
+  )
+}
+
+function HardwareBox({ hw }) {
+  const st = hw.status
+  return (
+    <div className={`hw-box ${hw.connected ? 'on' : ''}`}>
+      <div className="hw-row">
+        <span className="hw-dot" aria-hidden="true" />
+        <b>{hw.connMsg}</b>
+      </div>
+      {hw.supported ? (
+        hw.connected
+          ? <button className="btn-ghost hw-btn" onClick={hw.disconnect}>Bağlantıyı kes</button>
+          : <button className="primary hw-btn" onClick={hw.connect}>Donanımı Bağla</button>
+      ) : (
+        <p className="hint">Web Serial yalnızca Chrome/Edge'de çalışır. Yedek: klavyede 1–8 tuşları SİMÜLE işaret üretir.</p>
+      )}
+      {st && (
+        <dl className="hw-stat">
+          <dt>Düğüm</dt><dd>{st.node} · {sim_name(st.node) || '?'}</dd>
+          <dt>GPS</dt><dd>{st.fix ? `FIX · ${st.sats} uydu` : st.demo ? 'DEMO konum' : `NO FIX · ${st.sats} uydu`}</dd>
+          <dt>tx / rx</dt><dd>{st.tx} / {st.rx}</dd>
+          <dt>Son RSSI</dt><dd>{st.rssi ? `${st.rssi} dBm` : '—'}</dd>
+        </dl>
+      )}
+      <div className="hw-mode">
+        <div className="seg-mini" role="radiogroup" aria-label="Konum eşleme">
+          <button role="radio" aria-checked={hw.mapMode === 'ship'} className={hw.mapMode === 'ship' ? 'on' : ''} onClick={() => hw.setMapMode('ship')}>Gemiye bağla</button>
+          <button role="radio" aria-checked={hw.mapMode === 'offset'} className={hw.mapMode === 'offset' ? 'on' : ''} onClick={() => hw.setMapMode('offset')}>GPS ofseti</button>
+        </div>
+        {hw.mapMode === 'offset' && (
+          <label className="hw-scale">Ölçek ×<input type="number" min="1" max="5000" value={hw.offsetScale} onChange={(e) => hw.setOffsetScale(Math.max(1, +e.target.value || 1))} /></label>
+        )}
+      </div>
+      <p className="hw-note">Klavye 1–8: donanımsız SİMÜLE işaret</p>
+    </div>
+  )
+}
+
+function Toasts({ toasts }) {
+  return (
+    <div className="toasts" aria-live="polite">
+      {toasts.map((t) => <div key={t.id} className={`toast t-${t.kind}`}>{t.text}</div>)}
+    </div>
+  )
+}
+
+function ShipDetail({ sim, id, hour, frame, hw, onClose, onSelect, onFocus }) {
   const i = sim.ships.findIndex((s) => s.id === id)
   const s = sim.ships[i], f = frame[i]
   const mod = sim.modules.find((m) => m.id === f.module)
@@ -318,6 +422,7 @@ function ShipDetail({ sim, id, hour, frame, onClose, onSelect, onFocus }) {
         ))}
       </ul>
       <div className="dt-actions"><button className="primary" onClick={() => onFocus([f.x, f.y])}>Haritada göster</button></div>
+      <DropMark hw={hw} shipId={id} />
     </div>
   )
 }

@@ -208,6 +208,11 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
       const pulse = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.2, 40), new THREE.MeshBasicMaterial({ color: c, transparent: true, side: THREE.DoubleSide }))
       pulse.rotation.x = -Math.PI / 2; pulse.position.y = 0.2
       g.add(stick, head, tip, em, pulse)
+      if (p.live || p.simulated) {
+        const tag = textSprite(p.simulated ? 'SİMÜLE' : 'CANLI · donanım', { color: '#fff', bg: p.simulated ? '#7D8B99' : '#E8562A', size: 24, px: 0.018 })
+        tag.position.y = 12.2
+        g.add(tag)
+      }
       g.position.copy(W(p.xy, 0))
       g.userData = { pulse, head }
       g.traverse((o) => { o.userData.pick = { kind: 'pin', id: p.id } })
@@ -286,7 +291,10 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
         const on = P.sel?.kind === 'pin' && P.sel.id === p.id
         g.scale.setScalar(k * (on ? 1.3 : 1))
         const pl = g.userData.pulse
-        if (age < 0.4) { pl.visible = true; pl.scale.setScalar(1 + age * 9); pl.material.opacity = 1 - age / 0.4 } else pl.visible = false
+        if (p.live || p.simulated) {
+          const ph = (performance.now() / 1400) % 1
+          pl.visible = true; pl.scale.setScalar(1 + ph * 4); pl.material.opacity = 1 - ph
+        } else if (age < 0.4) { pl.visible = true; pl.scale.setScalar(1 + age * 9); pl.material.opacity = 1 - age / 0.4 } else pl.visible = false
       }
 
       // Ölçüm ve iletim çizgileri (her karede yeniden)
