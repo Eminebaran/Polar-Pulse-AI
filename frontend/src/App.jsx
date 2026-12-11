@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import ChartMap from './ChartMap.jsx'
+import SimView from './sim/SimView.jsx'
 import Timeline from './Timeline.jsx'
 import { AgriPanel, DecisionRail, LivePanel, ModelPanel, PointInspector } from './Panels.jsx'
 
 const CASE = 'campbell-2018'
 const TABS = [
+  ['sim', 'İhbar ağı simülasyonu'],
   ['case', 'Mayıs 2018 fırtınası'],
   ['live', 'Canlı tahmin'],
   ['agri', 'Tarım'],
@@ -13,7 +15,7 @@ const TABS = [
 ]
 
 export default function App() {
-  const [tab, setTab] = useState('case')
+  const [tab, setTab] = useState('sim')
   const [meta, setMeta] = useState(null)
   const [caseMeta, setCaseMeta] = useState(null)
   const [frames, setFrames] = useState(null)
@@ -64,7 +66,7 @@ export default function App() {
         )}
       </header>
 
-      {err && <p className="error banner">Backend'e ulaşılamadı ({err}). <code>cd backend && uvicorn app.main:app --port 8000</code></p>}
+      {err && tab !== 'sim' && <p className="error banner">Backend'e ulaşılamadı ({err}). <code>cd backend && uvicorn app.main:app --port 8000</code></p>}
 
       {tab === 'case' && (
         <main className="case">
@@ -86,6 +88,7 @@ export default function App() {
             onVoyage={setVoyage} setT={setT} />
         </main>
       )}
+      {tab === 'sim' && <SimView />}
       {tab === 'live' && <LivePanel meta={meta} />}
       {tab === 'agri' && <AgriPanel />}
       {tab === 'model' && <ModelPanel />}
