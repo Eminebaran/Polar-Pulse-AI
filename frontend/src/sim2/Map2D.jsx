@@ -5,7 +5,8 @@ import { fmtKm } from './LiveSim.jsx'
 
 const VIEWS = {
   corridor: { x0: -95, x1: 160, y0: -110, y1: 225 },
-  all: { x0: -270, x1: 300, y0: -420, y1: 240 },
+  // Tüm rota: Güney Shetland'lerden Horseshoe Adası'na (Türk Bilim Kampı) kadar
+  route: { x0: -300, x1: 225, y0: -405, y1: 250 },
 }
 const COAST_D = RINGS.map((r) => 'M' + r.map((p) => `${p[0].toFixed(2)},${(-p[1]).toFixed(2)}`).join('L') + 'Z').join('')
 export const shoreColor = (km) => (km < SAFE_KM.danger ? '#C81E1E' : km < SAFE_KM.caution ? '#D98A1C' : km < 3 ? '#9DBF5A' : '#3E9C6E')
@@ -31,7 +32,7 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
   const anim = useRef(null)
   const drag = useRef(null)
   const moved = useRef(false)
-  useEffect(() => { if (!cam && w > 100) setCam(fit(VIEWS.corridor, w, h)) }, [w, h, cam])
+  useEffect(() => { if (!cam && w > 100) setCam(fit(VIEWS.route, w, h)) }, [w, h, cam])
 
   const flyTo = (target) => {
     cancelAnimationFrame(anim.current)
@@ -241,8 +242,8 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
       <div className="m2-zoom">
         <button onClick={() => flyTo({ ...cam, k: cam.k * 1.6 })} aria-label="Yakınlaştır">+</button>
         <button onClick={() => flyTo({ ...cam, k: cam.k / 1.6 })} aria-label="Uzaklaştır">−</button>
-        <button onClick={() => flyTo(fit(VIEWS.corridor, w, h))}>Koridor</button>
-        <button onClick={() => flyTo(fit(VIEWS.all, w, h))}>Tüm bölge</button>
+        <button onClick={() => flyTo(fit(VIEWS.route, w, h))}>Tüm rota</button>
+        <button onClick={() => flyTo(fit(VIEWS.corridor, w, h))}>Kuzey koridor</button>
       </div>
       {layers.crumbs && (
         <div className="m2-shore-legend">

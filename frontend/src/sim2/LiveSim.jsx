@@ -116,7 +116,7 @@ export default function LiveSim() {
         <div className="live-top">
           <div className="live-clock">
             <strong>{clock(hour)}</strong>
-            <span>Antarktika Yarımadası turizm koridoru</span>
+            <span>Antarktika Yarımadası: Güney Shetland → Horseshoe Adası</span>
           </div>
           <div className="live-top-right">
             <div className="seg-mini" role="radiogroup" aria-label="Görünüm">
