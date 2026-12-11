@@ -3,8 +3,11 @@
  * ------------------------------------------------------------
  * Küçük ölçekli donanım kanıtı: iki ESP32 kartı birer "gemi" gibi davranır.
  * Butona basınca konumlu bir işaret (balina, aysberg, hava, SOS) radyo ile
- * diğer karta gider; alıcı ACK döner, buzzer öter, OLED'de gösterir ve
- * bilgisayara satır başına bir JSON yazar (simülasyon Web Serial ile okur).
+ * diğer karta gider; alıcı ACK döner. LED'ler durumu gösterir:
+ *   SARI  (GPIO4)  = "gönderdim": ACK beklerken sürekli yanar; ulaşmazsa hızlı yanıp söner
+ *   YEŞİL (GPIO26) = "karşı taraf aldı": ACK gelince 2 sn yanar; bu kart işaret alınca 3 kez yanıp söner
+ *   Dahili LED (GPIO2) = kalp atışı (sistem çalışıyor)
+ * OLED'de gösterir ve bilgisayara satır başına bir JSON yazar (simülasyon Web Serial ile okur).
  *
  * NOT: ESP-NOW menzili birkaç yüz metredir. Tasarımdaki VHF/AIS menzili (~30 km)
  * değildir; bu kurulum yalnızca mesaj formatını ve iletim mantığını kanıtlar.
@@ -18,7 +21,7 @@
 #define NODE_ID 'A'            // 'A' = Ice Petrel, 'B' = Horseshoe Seferi
 #define USE_OLED 1             // OLED kütüphanesi yoksa 0 yapın
 #define USE_GPS 1              // GPS modülü yoksa 0 yapın (demo konum kullanılır)
-#define BUZZER_PASSIVE 0       // pasif buzzer ise 1 (tone ile çalar), aktif buzzer ise 0
+#define USE_BUZZER 0           // buzzer yok; takarsanız 1 yapın (aktif buzzer, GPIO27)
 
 #define DEMO_LAT 39.9208       // GPS fix yoksa kullanılacak sabit demo konum (Ankara)
 #define DEMO_LON 32.8541
@@ -32,8 +35,10 @@
 #define PIN_BTN_ICE 33         // AYSBERG / BUZ
 #define PIN_BTN_WEATHER 25     // HAVA DEĞİŞİMİ
 #define PIN_BTN_SOS 13         // SOS / KAZA
-#define PIN_BUZZER 27
-#define PIN_LED 2
+#define PIN_BUZZER 27          // yalnızca USE_BUZZER 1 ise kullanılır
+#define PIN_LED_HEART 2        // dahili LED: kalp atışı
+#define PIN_LED_YELLOW 4       // SARI  "gönderdim"       (GPIO4 → 220 Ω → LED → GND)
+#define PIN_LED_GREEN 26       // YEŞİL "karşı taraf aldı" (GPIO26 → 220 Ω → LED → GND)
 
 // ===================================================
 #include <Arduino.h>
@@ -171,6 +176,8 @@ char lastLine[24] = "Hazir";
 char lastSub[24] = "";
 uint8_t bigType = 0;
 uint32_t bigUntil = 0;
+enum AckView : uint8_t { AV_NONE, AV_WAIT, AV_OK, AV_FAIL };
+AckView ackView = AV_NONE;
 
 void drawOled() {
 #if USE_OLED
@@ -191,8 +198,24 @@ void drawOled() {
   } else {
     oled.setCursor(0, 16);
     oled.print(lastLine);
-    oled.setCursor(0, 28);
-    oled.print(lastSub);
+    if (ackView == AV_OK) {            // "ALINDI ✓" (yazı tipinde ✓ yok, çizgiyle çizilir)
+      oled.setTextSize(2);
+      oled.setCursor(0, 30);
+      oled.print("ALINDI");
+      oled.drawLine(80, 38, 85, 44, SSD1306_WHITE);
+      oled.drawLine(85, 44, 96, 31, SSD1306_WHITE);
+      oled.drawLine(81, 38, 86, 44, SSD1306_WHITE);
+      oled.drawLine(86, 44, 97, 31, SSD1306_WHITE);
+      oled.setTextSize(1);
+    } else if (ackView == AV_FAIL) {
+      oled.setTextSize(2);
+      oled.setCursor(0, 30);
+      oled.print("ULASMADI");
+      oled.setTextSize(1);
+    } else {
+      oled.setCursor(0, 28);
+      oled.print(lastSub);
+    }
   }
   oled.setCursor(0, 54);
   oled.printf("tx%lu rx%lu %ddBm", (unsigned long)txCount, (unsigned long)rxCount, lastRssi);
@@ -200,33 +223,64 @@ void drawOled() {
 #endif
 }
 
-// ---------- Buzzer & LED (bloklamayan) ----------
+// ---------- LED'ler ve (isteğe bağlı) buzzer: millis() tabanlı durum makinesi, delay() yok ----------
+enum YellowMode : uint8_t { Y_OFF, Y_SOLID, Y_FAIL };
+enum GreenMode : uint8_t { G_OFF, G_SOLID, G_BLINK };
+YellowMode yMode = Y_OFF;
+GreenMode gMode = G_OFF;
+uint32_t yUntil = 0, gUntil = 0, gNext = 0;
+uint8_t gToggles = 0;  // G_BLINK: kalan aç/kapa geçişi
+bool gOn = false;
+
+void yellowSending() { yMode = Y_SOLID; }
+void yellowFail() { yMode = Y_FAIL; yUntil = millis() + 2000; }
+void yellowOff() { yMode = Y_OFF; }
+void greenAcked() { gMode = G_SOLID; gUntil = millis() + 2000; }
+void greenReceived() { gMode = G_BLINK; gToggles = 6; gOn = false; gNext = millis(); }  // 3 kez yanıp sön
+
+#if USE_BUZZER
 uint8_t beepsLeft = 0;
 bool beepOn = false;
 uint32_t beepNext = 0;
 void startBeeps(uint8_t n) { beepsLeft = n; beepOn = false; beepNext = millis(); }
-void serviceBeeps() {
-  if (!beepsLeft && !beepOn) return;
-  if (millis() < beepNext) return;
+void serviceBuzzer() {
+  if ((!beepsLeft && !beepOn) || millis() < beepNext) return;
   beepOn = !beepOn;
-  if (beepOn) {
-#if BUZZER_PASSIVE
-    tone(PIN_BUZZER, 2700);
+  digitalWrite(PIN_BUZZER, beepOn ? HIGH : LOW);
+  if (!beepOn) beepsLeft--;
+  beepNext = millis() + 120;
+}
 #else
-    digitalWrite(PIN_BUZZER, HIGH);
+void startBeeps(uint8_t) {}
+void serviceBuzzer() {}
 #endif
-    digitalWrite(PIN_LED, HIGH);
-    beepNext = millis() + 120;
-  } else {
-#if BUZZER_PASSIVE
-    noTone(PIN_BUZZER);
-#else
-    digitalWrite(PIN_BUZZER, LOW);
-#endif
-    digitalWrite(PIN_LED, LOW);
-    beepsLeft--;
-    beepNext = millis() + 120;
+
+void serviceLeds() {
+  uint32_t now = millis();
+  // SARI
+  bool y = false;
+  if (yMode == Y_SOLID) y = true;
+  else if (yMode == Y_FAIL) {
+    if (now >= yUntil) yMode = Y_OFF;
+    else y = (now / 100) % 2;          // 2 sn boyunca hızlı yanıp sönme
   }
+  digitalWrite(PIN_LED_YELLOW, y ? HIGH : LOW);
+  // YEŞİL
+  if (gMode == G_SOLID) {
+    if (now >= gUntil) gMode = G_OFF;
+    digitalWrite(PIN_LED_GREEN, gMode == G_SOLID ? HIGH : LOW);
+  } else if (gMode == G_BLINK) {
+    if (now >= gNext) {
+      if (gToggles == 0) { gMode = G_OFF; gOn = false; }
+      else { gOn = !gOn; gToggles--; gNext = now + 180; }
+    }
+    digitalWrite(PIN_LED_GREEN, gOn ? HIGH : LOW);
+  } else {
+    digitalWrite(PIN_LED_GREEN, LOW);
+  }
+  // Kalp atışı: her saniye 60 ms
+  digitalWrite(PIN_LED_HEART, (now % 1000) < 60 ? HIGH : LOW);
+  serviceBuzzer();
 }
 
 // ---------- Seri JSON ----------
@@ -331,7 +385,9 @@ void sendMark(uint8_t type) {
   printMark("tx", p, 0, false);
   snprintf(lastLine, sizeof(lastLine), "> %s #%u", typeName(type), p.seq);
   snprintf(lastSub, sizeof(lastSub), "ACK bekleniyor");
-  startBeeps(1);
+  ackView = AV_WAIT;
+  yellowSending();
+  gMode = G_OFF;
 }
 
 void serviceRetries() {
@@ -341,6 +397,8 @@ void serviceRetries() {
     pending.active = false;
     Serial.printf("{\"ev\":\"ack_timeout\",\"node\":\"%c\",\"seq\":%u,\"type\":%u}\n", NODE_ID, pending.p.seq, pending.p.type);
     snprintf(lastSub, sizeof(lastSub), "ACK yok (3 deneme)");
+    ackView = AV_FAIL;
+    yellowFail();
     return;
   }
   radioSend(pending.p);
@@ -363,6 +421,9 @@ void handlePacket(const Packet &p, int rssi) {
       pending.active = false;
       printMark("tx", pending.p, rssi, true);
       snprintf(lastSub, sizeof(lastSub), "ACK alindi (%c)", p.src);
+      ackView = AV_OK;
+      yellowOff();
+      greenAcked();
     }
     return;
   }
@@ -374,7 +435,9 @@ void handlePacket(const Packet &p, int rssi) {
   bigUntil = millis() + 4000;
   snprintf(lastLine, sizeof(lastLine), "< %s #%u", typeName(p.type), p.seq);
   snprintf(lastSub, sizeof(lastSub), "%c'den, %d dBm", p.src, rssi);
-  startBeeps(p.type == T_SOS ? 5 : 2);
+  ackView = AV_NONE;
+  greenReceived();
+  startBeeps(2);
 }
 
 void serviceRx() {
@@ -445,9 +508,13 @@ void setup() {
   delay(200);
   Serial.printf("# PolarPulse dugum %c basliyor (core %d)\n", NODE_ID, ESP_ARDUINO_VERSION_MAJOR);
 
-  pinMode(PIN_LED, OUTPUT);
+  pinMode(PIN_LED_HEART, OUTPUT);
+  pinMode(PIN_LED_YELLOW, OUTPUT);
+  pinMode(PIN_LED_GREEN, OUTPUT);
+#if USE_BUZZER
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
+#endif
   for (auto &b : btns) pinMode(b.pin, INPUT_PULLUP);
   memset(seen, 0xFF, sizeof(seen));
   nextSeq = (uint16_t)(esp_random() & 0x7FFF);  // yeniden başlatmada seq çakışmasın
@@ -477,7 +544,7 @@ void loop() {
   serviceButtons();
   serviceSerial();
   serviceRetries();
-  serviceBeeps();
+  serviceLeds();
   if (millis() - lastStatus > 2000) { lastStatus = millis(); printStatus(); }
   if (millis() - lastDraw > 200) { lastDraw = millis(); drawOled(); }
 }
