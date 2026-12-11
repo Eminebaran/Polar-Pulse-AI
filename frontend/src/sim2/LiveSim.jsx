@@ -3,6 +3,7 @@ import { CATEGORIES, MAST_SPEC, MODULE_RANGE_KM, PLACES, SAFE_KM } from './data.
 import { NAV_STATUS, STATUS, aisInterval, simulate, toLL, toXY } from './model.js'
 import { RULES, STATION_SOURCE } from './refs.js'
 import { parseAisCsv } from './ais.js'
+import ModelOutlook from './ModelOutlook.jsx'
 import Map2D from './Map2D.jsx'
 import { useHardwareMarks } from './hardware/useHardwareMarks.js'
 import { HW_TYPES, NODE_SHIP } from './hardware/types.js'
@@ -267,6 +268,8 @@ function Overview({ sim, hour, frame, pins, onSelect, ais, setAis }) {
     <div className="ov">
       <h2>Ne oluyor?</h2>
       <p className="ov-lede">Gemiler gördüklerini haritaya işaretliyor; kıyı direkleri hava ve deniz koşullarını ölçüp eşik aşılınca kendisi uyarı veriyor. İşaret bölgedeki diğer gemilere dakikalar içinde ulaşıyor. Ayrıntı için bir işarete, gemiye ya da direğe tıklayın.</p>
+
+      <ModelOutlook />
 
       <h3>Son işaretler</h3>
       {recent.length === 0 && <p className="hint">Henüz işaret yok. ▶ ile başlatın ya da "Sonraki olay"a basın.</p>}
