@@ -188,6 +188,12 @@ def agri_frost(lat: float = 38.35, lon: float = 38.31):
 
 
 # ---------------- Model ----------------
+@app.get("/model/outlook")
+def model_outlook(point: str = "drake"):
+    """Canlı harita için: gerçek güncel tahmin verisiyle öncül model olasılığı."""
+    return live.model_outlook(point)
+
+
 @app.get("/model/metrics")
 def model_metrics():
     m = ml.metrics()

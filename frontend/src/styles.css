@@ -453,3 +453,30 @@ table.cmp .bar { display: inline-block; height: 8px; background: var(--signal); 
 .ais-msg dt { color: var(--ink-2); }
 .ais-msg dd { margin: 0; font-variant-numeric: tabular-nums; }
 .dt-host, .dt-rule { font-size: 14px; color: var(--ink-2); margin: 4px 0 10px; }
+
+/* Öncül model kartı */
+.mo { border: 1px solid var(--rule); background: #fff; padding: 12px 14px; margin: 12px 0 18px; }
+.mo-off { background: #F7F9FA; }
+.mo-warn { border-left: 4px solid #C8441C; }
+.mo-ok { border-left: 4px solid #2F7A57; }
+.mo-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.mo-head b { font: 600 16px/1.2 var(--display); }
+.mo-tag { font-size: 12px; color: #1F4E79; background: #DFE9F3; padding: 2px 6px; white-space: nowrap; }
+.mo-main { display: flex; gap: 12px; align-items: center; margin: 8px 0 4px; }
+.mo-main strong { font: 700 40px/1 var(--display); font-variant-numeric: tabular-nums; }
+.mo-warn .mo-main strong { color: #C8441C; }
+.mo-ok .mo-main strong { color: #2F7A57; }
+.mo-main span { font-size: 13px; color: var(--ink-2); line-height: 1.35; }
+.mo-verdict { font-size: 14px; margin: 6px 0 8px; }
+.mo-chart { width: 100%; height: auto; display: block; }
+.mo-zone { fill: #C8441C; fill-opacity: .07; }
+.mo-alert { stroke: #C8441C; stroke-dasharray: 3 3; stroke-width: 1; }
+.mo-day { stroke: #D5DEE3; stroke-width: 1; }
+.mo-daylbl { font-size: 10px; fill: #6B7C8C; }
+.mo-area { fill: #2F6FB3; fill-opacity: .12; }
+.mo-line { fill: none; stroke: #2F6FB3; stroke-width: 1.8; }
+.mo-now { fill: #14243A; }
+.mo-now-row { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+.mo-more { margin-top: 8px; font-size: 13px; }
+.mo-more summary { cursor: pointer; font-weight: 600; }
+.mo code { font-size: 12px; background: #EEF2F4; padding: 0 3px; }
