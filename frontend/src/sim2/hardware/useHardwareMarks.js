@@ -5,6 +5,7 @@ import { SerialBridge, serialSupported } from './serialBridge.js'
 import { ADVICE, HW_TYPES, NODE_SHIP } from './types.js'
 
 const nameOfType = (t) => HW_TYPES[t]?.label ?? `Tip ${t}`
+const sim_ship_name = (node) => ({ A: 'Ice Petrel', B: 'Horseshoe Seferi' })[node] || `Düğüm ${node}`
 
 /**
  * ctxRef.current = { sim, hour, frame, selectedShip }
@@ -16,10 +17,14 @@ export function useHardwareMarks(ctxRef) {
   const [connMsg, setConnMsg] = useState('Donanım: bağlı değil')
   const [status, setStatus] = useState(null)
   const [toasts, setToasts] = useState([])
+  // Gemi sensörü ölçümleri (DHT22, BMP280, MH-RD): src → son ölçüm ve kısa geçmiş
+  const [env, setEnv] = useState({})
+  const [envHist, setEnvHist] = useState({})
   const seen = useRef(new Set())
   const kbSeq = useRef(1)
   const bridge = useRef(null)
   const nodeRef = useRef(null)
+  const lastAnom = useRef({})
 
   const toast = useCallback((text, kind = 'live') => {
     const id = Math.random().toString(36).slice(2)
@@ -42,13 +47,16 @@ export function useHardwareMarks(ctxRef) {
     // paketteki koordinat yalnızca detay kartında gösterilir.
     const [lat, lon] = toLL(f.x, f.y)
     const label = nameOfType(mark.type)
+    const tag = mark.simulated ? 'simüle' : mark.auto ? 'otomatik, sensör eşiği' : 'canlı'
     const ev = {
-      t: hour, cat: info.cat, icon: info.icon, title: `${label} (${mark.simulated ? 'simüle' : 'canlı'})`,
+      t: hour, cat: info.cat, icon: info.icon, title: `${label} (${tag})`,
       by: shipId, lat, lon, exact: true, ttl: info.ttl, effect: info.effect, advice: ADVICE[info.cat],
       detail: mark.simulated
         ? `${ship.name} adına klavyeden üretilen SİMÜLE işaret. Gerçek donanımdan gelmedi.`
-        : `${ship.name} gemisini temsil eden PolarPulse düğümü (${mark.src}) "${label}" işaretledi; işaret iki ESP32 arasında gerçek radyo (ESP-NOW) ile iletildi.`,
-      live: !mark.simulated, simulated: !!mark.simulated,
+        : mark.auto
+          ? `${ship.name} gemisini temsil eden PolarPulse düğümünün (${mark.src}) sensörleri eşik aştı${mark.anomalyText ? ` (${mark.anomalyText.trim().toLowerCase()})` : ''}; düğüm kendiliğinden "${label}" uyarısı üretti ve gerçek radyo (ESP-NOW) ile iletti. Eşikler demo için küçültülmüştür.`
+          : `${ship.name} gemisini temsil eden PolarPulse düğümü (${mark.src}) "${label}" işaretledi; işaret iki ESP32 arasında gerçek radyo (ESP-NOW) ile iletildi.`,
+      live: !mark.simulated, simulated: !!mark.simulated, auto: !!mark.auto,
       hw: mark.simulated ? null : { src: mark.src, node: mark.node, seq: mark.seq, dir: mark.dir, lat: mark.lat, lon: mark.lon,
         possrc: mark.possrc, rssi: mark.rssi, up: mark.up, ack: !!mark.ack },
     }
@@ -56,7 +64,7 @@ export function useHardwareMarks(ctxRef) {
     const rssi = mark.dir === 'rx' && mark.rssi ? `, RSSI ${mark.rssi} dBm` : ''
     toast(mark.simulated
       ? `${ship.name} → ${label.toUpperCase()} işaretledi (SİMÜLE, donanım yok)`
-      : `${ship.name} → ${label.toUpperCase()} işaretledi (gerçek radyo${mark.dir === 'tx' ? ', gönderildi' : ''}${rssi})`,
+      : `${ship.name} → ${label.toUpperCase()} ${mark.auto ? 'OTOMATİK uyarı (sensör eşiği' : 'işaretledi (gerçek radyo'}${mark.dir === 'tx' ? ', gönderildi' : ''}${rssi})`,
     mark.simulated ? 'sim' : 'live')
     return ev
   }, [ctxRef, toast])
@@ -66,10 +74,22 @@ export function useHardwareMarks(ctxRef) {
     if (m.ev === 'status') {
       setStatus({ ...m, at: Date.now() })
       nodeRef.current = m.node
+    } else if (m.ev === 'env') {
+      // Gemi sensörü ölçümü: kendi kartından (src === node) ya da radyo ile diğer karttan
+      const rec = { ...m, at: Date.now() }
+      setEnv((e) => ({ ...e, [m.src]: rec }))
+      setEnvHist((h) => {
+        const arr = [...(h[m.src] || []), { at: rec.at, t: m.t_dht ?? m.t_bmp, rh: m.rh, p: m.p_hpa }].slice(-90)
+        return { ...h, [m.src]: arr }
+      })
+      lastAnom.current[m.src] = m.anomaly_text || ''
+    } else if (m.ev === 'anomaly') {
+      lastAnom.current[m.node] = m.text || ''
+      toast(`${sim_ship_name(m.node)} sensörleri eşik aştı: ${String(m.text || '').trim().toLowerCase()}`, 'warn')
     } else if (m.ev === 'mark' && (m.dir === 'rx' || m.dir === 'tx')) {
       if (m.ack) { toast(`ACK alındı: #${m.seq} numaralı işaret karşı karta ulaştı`, 'ack'); return }
-      addLiveMark(m)
-    } else if (m.ev === 'ack_timeout') {
+      addLiveMark(m.auto ? { ...m, anomalyText: lastAnom.current[m.src] } : m)
+    } else if (m.ev === 'fail' || m.ev === 'ack_timeout') {
       toast(`#${m.seq} için ACK gelmedi (karşı kart kapalı ya da menzil dışı)`, 'warn')
     }
   }, [addLiveMark, toast])
@@ -137,7 +157,7 @@ export function useHardwareMarks(ctxRef) {
   }, [simulate, ctxRef])
 
   return {
-    supported: serialSupported(), connected, connMsg, status, toasts, liveEvents,
+    supported: serialSupported(), connected, connMsg, status, toasts, liveEvents, env, envHist,
     connect, disconnect, sendType, simulate, addLiveMark,
   }
 }
