@@ -318,8 +318,8 @@ export default function Scene3D({ sim, hour, frame, pins, sel, onSelect, layers,
       modules.forEach(({ m, g, rangeRing }) => {
         g.scale.setScalar(Math.max(1, k * 0.9))
         const active = P.frame.some((f) => f.links?.includes(m.id))
-        const ser = P.sim.series[m.id], rd = ser[Math.min(ser.length - 1, Math.floor(P.hour * 6))]
-        g.userData.cups.rotation.y += 0.004 * rd.wind
+        const ser = P.sim.series[m.id] || [], rd = ser[Math.min(ser.length - 1, Math.max(0, Math.floor(P.hour * 6) || 0))]
+        if (rd) g.userData.cups.rotation.y += 0.004 * rd.wind
         g.userData.ring.material.opacity = active ? 0.5 + 0.3 * Math.sin(performance.now() / 300) : 0
         rangeRing.visible = P.layers.ranges
       })

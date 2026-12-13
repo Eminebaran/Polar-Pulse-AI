@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PolarPulse Donanım Testi</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0d1520; color: #dfe8f1; margin: 0; padding: 20px; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  button { background: #1d3a57; color: #dfe8f1; border: 1px solid #2f5b85; border-radius: 6px; padding: 8px 12px; cursor: pointer; font-size: 14px; }
+  button:disabled { opacity: .4; cursor: default; }
+  .pill { padding: 4px 10px; border-radius: 99px; font-size: 13px; background: #3a1d1d; color: #f3b0b0; }
+  .pill.ok { background: #183a2a; color: #9fe1cb; }
+  #status { font-family: ui-monospace, monospace; font-size: 13px; color: #9fb3c8; }
+  #log { font-family: ui-monospace, monospace; font-size: 13px; background: #08101a; border: 1px solid #1d2c3c; border-radius: 6px; padding: 10px; height: 50vh; overflow: auto; }
+  .env { background: #0f1d2c; border: 1px solid #1d3a57; border-radius: 8px; padding: 10px 14px; min-width: 260px; font-size: 14px; line-height: 1.6; }
+  .env.alarm { border-color: #e24b4a; background: #2a1414; }
+  .env b { color: #9fe1cb; }
+  .rx { color: #ffd27a; } .tx { color: #9fe1cb; } .fail { color: #f09595; } .dim { color: #5f7488; }
+</style>
+</head>
+<body>
+<h1>PolarPulse · Donanım testi (B kartı)</h1>
+<div class="row">
+  <button id="connect">Donanımı bağla</button>
+  <span id="conn" class="pill">Bağlı değil</span>
+  <span id="status"></span>
+</div>
+<div class="row" id="sendRow"></div>
+<div class="row" id="envRow"></div>
+<div id="log"></div>
+<script>
+const NAMES = {1:'BALINA',2:'ORKA',3:'FOK',4:'PENGUEN',5:'AYSBERG',6:'DENIZ_BUZU',7:'HAVA',8:'SOS'};
+const SHIP = {A:'Ice Petrel', B:'Horseshoe Seferi'};
+let port = null, writer = null, keep = false;
+const $ = (id) => document.getElementById(id);
+
+function log(html, cls) {
+  const d = document.createElement('div');
+  d.className = cls || '';
+  d.innerHTML = `<span class="dim">${new Date().toLocaleTimeString()}</span> ${html}`;
+  $('log').prepend(d);
+}
+function setConn(ok) {
+  $('conn').textContent = ok ? 'Bağlı' : 'Bağlı değil';
+  $('conn').className = 'pill' + (ok ? ' ok' : '');
+  document.querySelectorAll('#sendRow button').forEach(b => b.disabled = !ok);
+}
+const envBox = {};
+function showEnv(ev) {
+  let box = envBox[ev.src];
+  if (!box) { box = document.createElement('div'); box.className = 'env'; $('envRow').append(box); envBox[ev.src] = box; }
+  const f = (v, u) => v === null || v === undefined ? '—' : v + u;
+  box.className = 'env' + (ev.anomaly ? ' alarm' : '');
+  box.innerHTML = `<b>${SHIP[ev.src] || ev.src} meteoroloji</b>${ev.src !== ev.node ? ` <span class="dim">(radyo, ${ev.rssi} dBm, ${ev.bytes} byte)</span>` : ' <span class="dim">(yerel)</span>'}<br>
+    Sıcaklık (DHT22): ${f(ev.t_dht, ' °C')} · Nem: ${f(ev.rh, ' %')}<br>
+    Basınç (BMP280): ${f(ev.p_hpa, ' hPa')} · Sıcaklık: ${f(ev.t_bmp, ' °C')}<br>
+    Yağmur: ${ev.sensors.rain ? (ev.wet ? 'ISLAK' : 'kuru') + ' (ham ' + ev.rain_raw + ')' : '—'}<br>
+    Durum: ${ev.anomaly ? '<span style="color:#f09595">EŞİK AŞILDI: ' + ev.anomaly_text + '</span>' : 'normal'}`;
+}
+for (const [t, n] of Object.entries(NAMES)) {
+  const b = document.createElement('button');
+  b.textContent = 'Gönder: ' + n; b.disabled = true;
+  b.onclick = () => send({cmd: 'send', type: +t});
+  $('sendRow').append(b);
+}
+{ const b = document.createElement('button'); b.textContent = 'Taban çizgisini sıfırla'; b.disabled = true;
+  b.onclick = () => send({cmd: 'rebase'}); $('sendRow').append(b); }
+async function send(obj) {
+  if (!writer) return;
+  await writer.write(new TextEncoder().encode(JSON.stringify(obj) + '\n'));
+}
+function handle(line) {
+  line = line.trim();
+  if (!line) return;
+  if (line.startsWith('#')) { log(line, 'dim'); return; }
+  let ev; try { ev = JSON.parse(line); } catch { return; }
+  if (ev.ev === 'status') {
+    $('status').textContent = `Düğüm ${ev.node} (${ev.ship}) · konum ${ev.possrc} · TX ${ev.tx} · RX ${ev.rx} · ACK ${ev.ack} · başarısız ${ev.fail} · RSSI ${ev.rssi} dBm · OLED ${ev.oled ? 'var' : 'yok'}`;
+  } else if (ev.ev === 'mark') {
+    const who = SHIP[ev.src] || ev.src;
+    if (ev.dir === 'rx') log(`ALINDI ← ${who}: <b>${ev.auto ? 'OTOMATİK ' : ''}${ev.type_name}</b> (seq ${ev.seq}, RSSI ${ev.rssi} dBm)`, 'rx');
+    else log(`GÖNDERİLDİ → ${ev.auto ? 'OTOMATİK ' : ''}${ev.type_name} (seq ${ev.seq})${ev.ack ? ' · karşı taraf ALDI ✓' : ''}`, 'tx');
+  } else if (ev.ev === 'env') {
+    showEnv(ev);
+  } else if (ev.ev === 'anomaly') {
+    log(`EŞİK AŞILDI (${ev.node}): ${ev.text}`, 'fail');
+  } else if (ev.ev === 'fail') {
+    log(`ULAŞMADI ✗ seq ${ev.seq} (${NAMES[ev.type]})`, 'fail');
+  }
+}
+$('connect').onclick = async () => {
+  if (!('serial' in navigator)) { alert('Web Serial yok: Chrome veya Edge kullanın.'); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+  } catch (e) { log('Bağlanamadı: ' + e.message, 'fail'); return; }
+  writer = port.writable.getWriter();
+  setConn(true); keep = true; log('Bağlandı', 'tx');
+  const dec = new TextDecoderStream();
+  port.readable.pipeTo(dec.writable).catch(() => {});
+  const reader = dec.readable.getReader();
+  let buf = '';
+  try {
+    while (keep) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    }
+  } catch (e) { log('Bağlantı koptu', 'fail'); }
+  keep = false; writer = null; setConn(false);
+};
+</script>
+</body>
+</html>

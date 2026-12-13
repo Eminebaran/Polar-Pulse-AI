@@ -55,7 +55,7 @@ export default function LiveSim() {
   hourRef.current = hour
 
   const maxH = sim.hours
-  const frameIdx = Math.min(sim.frames.length - 1, Math.max(0, Math.floor(hour * 60)))
+  const frameIdx = Math.min(sim.frames.length - 1, Math.max(0, Math.floor(hour * 60) || 0))
   const frame = sim.frames[frameIdx]
   const livePins = sim.pins.filter((p) => p.t <= hour && hour < p.t + p.ttl)
   ctxRef.current = { sim, hour, frame, selectedShip: sel?.kind === 'ship' ? sel.id : null }
@@ -432,7 +432,67 @@ function HardwareBox({ hw }) {
           <dt>Son RSSI</dt><dd>{st.rssi ? `${st.rssi} dBm` : '—'}</dd>
         </dl>
       )}
+      {Object.keys(hw.env || {}).sort().map((src) => <SensorMini key={src} rec={hw.env[src]} />)}
       <p className="hw-note">Küçük ölçekli kanıt (ESP-NOW, birkaç yüz m). Klavye 1–8: donanımsız SİMÜLE işaret.</p>
+    </div>
+  )
+}
+
+// ---- Gemi sensörü (gerçek ölçüm: DHT22 + BMP280 + MH-RD) ----
+const nodeOfShip = (shipId) => Object.keys(NODE_SHIP).find((k) => NODE_SHIP[k] === shipId)
+const fmtNum = (v, dec, unit) => (v === null || v === undefined || Number.isNaN(v) ? '—' : `${Number(v).toFixed(dec).replace('.', ',')}${unit}`)
+const isFresh = (rec) => rec && Date.now() - rec.at < 12000
+
+function useNow(ms = 1000) {
+  const [, setT] = useState(0)
+  useEffect(() => { const id = setInterval(() => setT((x) => x + 1), ms); return () => clearInterval(id) }, [ms])
+}
+
+function SensorMini({ rec }) {
+  useNow(2000)
+  if (!rec) return null
+  const fresh = isFresh(rec)
+  const t = rec.t_dht ?? rec.t_bmp
+  return (
+    <div className={`hw-env ${rec.anomaly ? 'alarm' : ''} ${fresh ? '' : 'stale'}`}>
+      <div className="hw-env-h">
+        <b>{sim_name(rec.src) || rec.src} sensörü</b>
+        <span>{fresh ? (rec.src === rec.node ? 'yerel' : `radyo · ${rec.bytes} B`) : 'veri yok'}</span>
+      </div>
+      <div className="hw-env-v">
+        <span>{fmtNum(t, 1, ' °C')}</span>
+        <span>{fmtNum(rec.rh, 0, ' %')}</span>
+        <span>{fmtNum(rec.p_hpa, 1, ' hPa')}</span>
+        <span>{rec.sensors?.rain ? (rec.wet ? 'ıslak' : 'kuru') : '—'}</span>
+      </div>
+      {rec.anomaly ? <div className="hw-env-a">Eşik aşıldı: {String(rec.anomaly_text || '').trim().toLowerCase()}</div> : null}
+    </div>
+  )
+}
+
+function SensorBlock({ hw, shipId }) {
+  useNow(2000)
+  const node = nodeOfShip(shipId)
+  const rec = node && hw.env?.[node]
+  if (!rec) return null
+  const hist = hw.envHist?.[node] || []
+  const series = (k) => hist.map((x) => x[k]).filter((v) => v !== null && v !== undefined && !Number.isNaN(v))
+  const fresh = isFresh(rec)
+  const t = rec.t_dht ?? rec.t_bmp
+  return (
+    <div className={`hw-block hw-sensor ${rec.anomaly ? 'alarm' : ''}`}>
+      <b>Gemi sensörü (gerçek ölçüm)</b>
+      <p className="hint">{fresh
+        ? `PolarPulse düğümü ${node} · ${rec.src === rec.node ? 'laptopa bağlı karttan' : `radyo ile ${rec.bytes} byte'lık özet paket, ${rec.rssi} dBm`}`
+        : 'Son 12 saniyedir ölçüm gelmedi (kart kapalı ya da menzil dışı).'}</p>
+      <dl>
+        <dt>Sıcaklık</dt><dd>{fmtNum(t, 1, ' °C')} <Spark data={series('t')} color="#E8562A" unit="°C" dec={1} /></dd>
+        <dt>Nem</dt><dd>{fmtNum(rec.rh, 0, ' %')} <Spark data={series('rh')} color="#2C6FA6" unit="%" /></dd>
+        <dt>Basınç</dt><dd>{fmtNum(rec.p_hpa, 1, ' hPa')} <Spark data={series('p')} color="#14243A" unit="hPa" dec={1} /></dd>
+        <dt>Yüzey</dt><dd>{rec.sensors?.rain ? (rec.wet ? 'Islak (yağış / sprey)' : 'Kuru') : '—'}</dd>
+        <dt>Durum</dt><dd>{rec.anomaly ? `Eşik aşıldı: ${String(rec.anomaly_text || '').trim().toLowerCase()}` : 'Normal'}</dd>
+      </dl>
+      <p className="hint">DHT22 (sıcaklık, nem), BMP280 (basınç), MH-RD (yüzey ıslaklığı). Eşik aşılınca düğüm kendiliğinden "Hava değişimi" uyarısı üretir. Eşikler demo için küçültülmüştür; gerçek direk eşiği ör. 3 saatte 4 hPa basınç düşüşüdür.</p>
     </div>
   )
 }
@@ -482,6 +542,7 @@ function ShipDetail({ sim, id, hour, frame, hw, onClose, onSelect, onFocus }) {
         ))}
       </ul>
       <div className="dt-actions"><button className="primary" onClick={() => onFocus([f.x, f.y])}>Haritada göster</button></div>
+      <SensorBlock hw={hw} shipId={id} />
       <DropMark hw={hw} shipId={id} />
     </div>
   )
@@ -501,14 +562,15 @@ const compass = (deg) => ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'][Math.round
 
 function ModuleDetail({ sim, id, frame, onClose, onSelect, onFocus, hour }) {
   const m = sim.modules.find((x) => x.id === id)
-  const ser = sim.series[id]
-  const idx = Math.min(ser.length - 1, Math.floor(hour * 6))
+  const ser = sim.series[id] || []
+  const idx = Math.min(ser.length - 1, Math.max(0, Math.floor(hour * 6) || 0))
   const r = ser[idx]
   const past = ser.slice(Math.max(0, idx - 72), idx + 1)
   const r3 = ser[Math.max(0, idx - 18)]
   const linked = sim.ships.map((s, i) => ({ s, f: frame[i] })).filter(({ f }) => f.links?.includes(id))
   const reports = sim.pins.filter((p) => p.by === id && p.t <= hour)
   const [spec, setSpec] = useState(false)
+  if (!r) return null   // ölçüm yoksa paneli boş bırak, çökme
   return (
     <div className="dt">
       <PanelHead chip="Kıyı direği" color="#2F7A57" soft="#DCEFE5" icon="📡" title={m.name}

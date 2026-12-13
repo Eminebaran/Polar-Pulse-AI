@@ -147,7 +147,9 @@ export default function Map2D({ sim, hour, frame, pins, sel, onSelect, layers, f
         })}
 
         {layers.meteo && sim.modules.map((m) => {
-          const r = sim.series[m.id][Math.min(sim.series[m.id].length - 1, Math.floor(hour * 6))]
+          const ser = sim.series[m.id] || []
+          const r = ser[Math.min(ser.length - 1, Math.max(0, Math.floor(hour * 6) || 0))]
+          if (!r) return null   // ölçüm yoksa oku çizme, haritayı çökertme
           const [x, y] = S(m.xy)
           const strong = r.wind >= 28
           return (
