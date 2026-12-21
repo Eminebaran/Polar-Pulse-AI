@@ -144,4 +144,4 @@ Bu bir hackathon prototipidir. Bilerek yapılan sadeleştirmeler:
 
 Bizi bu etkinliğe kabul eden ve böyle bir deneyimi mümkün kılan Halkbank ve TÜBİTAK KARE'ye; mentorluğuyla yol gösteren Kaptan Doğaç Baybars Işıler'e ve TÜBİTAK jürisine teşekkür ederiz.
 
-**Ekip:** Eylül Gökçe, Fatima Zehra Öktem, Mustafa Mert Dorgut ve [İsim Soyadı]
+**Ekip:** Eylül Gökçe, Fatima Zehra Öktem, Mustafa Mert Dorgut ve Emine Baran
